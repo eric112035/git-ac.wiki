@@ -1,0 +1,168 @@
+# 快速開始
+
+本頁提供從 clone repository 到建立第一個 commit 的最短流程。詳細規則請依頁面內連結查閱。
+
+> **平台限制：**本流程目前僅支援並驗證 macOS 與 zsh。請勿將下列安裝步驟視為 Linux、Windows 或其他 shell 的支援說明。
+
+## 1. 確認前置條件
+
+```sh
+git --version
+python3 --version
+zsh --version
+```
+
+需要 macOS、zsh、Git 與 Python 3.11 以上；目前不支援 Linux、Windows 或其他 shell。先設定 Git commit 身分：
+
+```sh
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+```
+
+## 2. 安裝 git-ac
+
+在 `git-ac` repository 根目錄執行：
+
+```sh
+./scripts/setup-git-ac.sh install
+source ~/.zshrc
+./scripts/setup-git-ac.sh check
+git ac -h
+```
+
+安裝結果是 `$HOME/bin/git-ac` 與全域 Git alias：
+
+```text
+git ac → git-ac
+```
+
+## 3. 選擇一種 backend
+
+### 路徑 A：aichat
+
+適合已使用 aichat 管理本機或雲端 model 的情境。
+
+```sh
+brew install aichat
+aichat
+aichat --info
+aichat --list-models
+```
+
+確認 aichat 能正常回應後，在 `git-ac` repository 根目錄安裝 wrapper：
+
+```sh
+./scripts/setup-aitext.sh install
+./scripts/setup-aitext.sh check
+git ac config set backend aichat
+git ac config check
+```
+
+資料流：
+
+```text
+git-ac → aitext → aichat → aichat 設定的 client／endpoint
+```
+
+沒有設定 model override 時，git-ac 沿用 `aichat --info` 顯示的預設 model。aichat 的 endpoint 可能是本機或遠端；執行前應自行確認資料去向。
+
+### 路徑 B：Codex
+
+依 [Codex CLI 官方文件](https://learn.chatgpt.com/docs/codex/cli) 安裝 CLI：
+
+```sh
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
+codex --version
+```
+
+在任一 Git repository 執行 `codex`，第一次執行時完成登入，接著設定 backend：
+
+```sh
+codex
+git ac config set backend codex
+git ac config check
+git ac config get model codex
+```
+
+未設定 model 時使用 `gpt-5.6-luna`。
+
+### 路徑 C：Claude Code
+
+依 [Claude Code Quickstart](https://code.claude.com/docs/en/quickstart) 安裝並登入：
+
+```sh
+brew install --cask claude-code
+claude --version
+claude
+```
+
+接著設定 backend：
+
+```sh
+git ac config set backend claude
+git ac config check
+git ac config get model claude
+```
+
+未設定 model 時使用 `haiku` alias。
+
+## 4. 先確認資料與預估成本
+
+進入你要提交的 repository：
+
+```sh
+cd /path/to/your/repository
+git status --short
+git diff --cached
+git ac config show
+git ac -e
+```
+
+`git ac -e` 只計算檔案數、文字行數、payload 大小、分塊方式與最低模型呼叫數；不呼叫模型、不 commit，也不改變真實 index。
+
+若沒有 staged 內容，`-e` 會以隔離 index 模擬 `git add -A`。若已有 staged 內容，則只估算該 staged snapshot。
+
+## 5. Preview
+
+```sh
+git ac -p
+```
+
+Preview 會呼叫目前選定的 backend 並輸出 commit message，但不建立 commit。沒有 staged 內容時，它也只在隔離 index 內模擬 `git add -A`。
+
+常用變化：
+
+```sh
+git ac -c -p
+git ac --claude -p
+git ac --backend aichat -p
+git ac -p -t fix
+git ac -p -t feat -m "新增 backend 設定，對應 issue #123"
+```
+
+`-m` 是提供給模型的參考資訊，不是指定完整 commit message；行為或測試聲明仍須有 diff 證據。
+
+## 6. 建立 commit
+
+確認 staged 範圍與 preview 後執行：
+
+```sh
+git ac
+```
+
+若已存在 staged 內容，只會分析並提交該 snapshot。若沒有 staged 內容，git-ac 會先完成 backend preflight，成功後執行 `git add -A`，再分析與提交。
+
+完成後自行檢查：
+
+```sh
+git show --stat --oneline HEAD
+git status --short
+```
+
+## 下一步
+
+- 所有旗標與 config 指令：[CLI 參考](CLI-Reference)
+- 預設 backend、model 與環境變數：[設定](Configuration)
+- 資料送往哪裡：[Backend](Backends)
+- staging 與失敗時的保護：[Staging 與安全邊界](Staging-and-Safety)
+- 安裝問題：[疑難排解](Troubleshooting)
