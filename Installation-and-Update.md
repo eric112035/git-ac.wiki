@@ -1,6 +1,6 @@
 # 安裝與更新
 
-> **平台限制：**git-ac 目前僅支援並驗證 macOS 與 zsh。Linux、Windows 及其他 shell 不在支援範圍，setup script 也會拒絕在非 macOS 平台執行。
+> **平台限制：** git-ac 目前僅支援並驗證 macOS 與 zsh。Linux、Windows 及其他 shell 不在支援範圍，setup script 也會拒絕在非 macOS 平台執行。
 
 ## 支援範圍
 

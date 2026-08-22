@@ -2,7 +2,7 @@
 
 本頁提供從 clone repository 到建立第一個 commit 的最短流程。詳細規則請依頁面內連結查閱。
 
-> **平台限制：**本流程目前僅支援並驗證 macOS 與 zsh。請勿將下列安裝步驟視為 Linux、Windows 或其他 shell 的支援說明。
+> **平台限制：** 本流程目前僅支援並驗證 macOS 與 zsh。請勿將下列安裝步驟視為 Linux、Windows 或其他 shell 的支援說明。
 
 ## 1. 確認前置條件
 

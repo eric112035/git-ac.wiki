@@ -2,7 +2,7 @@
 
 `git ac` 會從 Git staged snapshot 產生一則繁體中文 Conventional Commits 訊息，驗證結果後建立單一 commit。
 
-> **平台限制：**目前僅支援並驗證 macOS 與 zsh。Linux、Windows 及其他 shell 尚不在支援範圍。
+> **平台限制：** 目前僅支援並驗證 macOS 與 zsh。Linux、Windows 及其他 shell 尚不在支援範圍。
 
 本 Wiki 是完整的使用者與開發者文件；專案入口、最短安裝流程與安全摘要位於 [git-ac README](https://github.com/eric112035/git-ac#readme)。
 
