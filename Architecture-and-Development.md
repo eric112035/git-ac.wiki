@@ -132,6 +132,18 @@ Diff 中的 additions／deletions 只計算 hunk 內的內容行。
 
 每個 prompt 上限為 48,000 UTF-8 bytes，包含固定指令與使用者 `--message`。
 
+`prompt_for()` 會為所有 stage 建立相同的純文字 envelope：共同的角色與 untrusted-data 規則、選用的 `USER_GUIDANCE`、stage-specific task，以及包在 `<UNTRUSTED_DATA>` 內的 payload。完整字面結構與 direct-final 範例請見[送出的 prompt 格式](Staging-and-Safety#送出的-prompt-格式)。Backend adapter 只負責將這段文字經 stdin 送出，不會把它改寫成多輪 chat messages。
+
+各 stage 的 payload 流向如下：
+
+```text
+小型變更：diff units ───────────────────────────────→ FINAL
+大型變更：diff chunks → MAP summaries → [REDUCE] ─→ FINAL
+格式失敗：FINAL 使用的同一份 payload + validator error → REPAIR
+```
+
+`--message` 的值會先以 JSON 字串編碼，再放入 `USER_GUIDANCE`；它是可信的目的／術語參考，但不能單獨作為程式行為、測試結果或相容性聲明的證據。Diff、摘要、檔名、程式碼與註解一律位於 `UNTRUSTED_DATA`。每次 map、reduce、final 或 repair 都是獨立呼叫，不沿用模型 session 或前次對話內容。
+
 ### Direct final
 
 完整 payload 能同時放入 final 與預留 validator 錯誤的 repair prompt 時，只呼叫一次 final。若只放得進 final，仍會先進入 map-reduce，確保必要時可在相同 48,000-byte budget 內 repair。

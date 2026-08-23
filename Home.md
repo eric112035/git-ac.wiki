@@ -13,9 +13,9 @@
 - [CLI 參考](CLI-Reference)：所有參數、`config` 子指令、type 與 commit message 格式。
 - [設定](Configuration)：TOML schema、解析優先序、環境變數與 trace。
 - [Backend](Backends)：aichat、Codex、Claude 的資料流、預設 model 與隔離方式。
-- [Staging 與安全邊界](Staging-and-Safety)：snapshot、preview、estimate、大型 diff、排除規則及失敗行為。
+- [Staging 與安全邊界](Staging-and-Safety)：snapshot、preview、estimate、送出的 prompt 格式、大型 diff、排除規則及失敗行為。
 - [疑難排解](Troubleshooting)：安裝、設定、model、逾時、呼叫上限與 commit 錯誤。
-- [架構與開發](Architecture-and-Development)：元件、流程、map-reduce、離線測試與真實 backend 評測。
+- [架構與開發](Architecture-and-Development)：元件、流程、prompt payload 流向、map-reduce、離線測試與真實 backend 評測。
 
 ## 核心保證
 
