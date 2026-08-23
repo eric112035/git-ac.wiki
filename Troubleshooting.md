@@ -250,13 +250,13 @@ chmod 600 "$HOME/Library/Application Support/git-ac/config.toml"
 - body 前缺少空白行。
 - `BREAKING CHANGE:` 沒有中文說明。
 
-先 preview，必要時指定 type 與精簡參考資訊：
+git-ac 會在首次格式驗證失敗時，以相同 backend／model 和原始證據自動 repair 一次；不會把首次無效輸出交回模型或切換服務。repair 後仍失敗時，先 preview，必要時指定 type 與精簡參考資訊：
 
 ```sh
 git ac -p -t fix -m "修正登入逾時"
 ```
 
-仍失敗時可改用該 backend 內更合適的 model，但 git-ac 不會自動切換。驗證失敗不會建立 commit，staged 內容會保留。
+仍失敗時可改用該 backend 內更合適的 model，但 git-ac 不會自動切換。第二次驗證失敗、repair 呼叫失敗或 call cap 不足都不會建立 commit，staged 內容會保留。Timeout、連線失敗與空輸出不屬於格式問題，因此不會觸發 repair。
 
 ## Staged snapshot 在模型處理期間改變
 

@@ -134,7 +134,7 @@ Diff 中的 additions／deletions 只計算 hunk 內的內容行。
 
 ### Direct final
 
-完整 payload 能放入 final prompt 時只呼叫一次模型。
+完整 payload 能同時放入 final 與預留 validator 錯誤的 repair prompt 時，只呼叫一次 final。若只放得進 final，仍會先進入 map-reduce，確保必要時可在相同 48,000-byte budget 內 repair。
 
 ### Map
 
@@ -156,6 +156,12 @@ Map summaries 若仍放不進 final，會再依 budget 拆分並 reduce。每層
 
 Final prompt 只允許輸出一則 Conventional Commits 訊息，並納入 type taxonomy、使用者指定 type 與 `--message` guidance。輸出仍由 deterministic validator 檢查，不只依賴 prompt。
 
+### Repair
+
+Final 輸出首次未通過 validator 時，orchestration 會先重查 staged snapshot；snapshot 未改變才以相同 backend／model 呼叫一次 repair。Repair prompt 使用原 final payload、validator 錯誤、type 與 `--message` guidance，不包含首次無效輸出。修復結果再次執行完整 validator，不形成循環，也不切換 backend。
+
+Backend failure、timeout、空輸出、call cap、snapshot race 與 Git commit failure 不會觸發格式 repair。Repair 自身失敗時會保留首次驗證原因，但不輸出模型原文。
+
 ## Backend adapter
 
 ### aichat
@@ -174,9 +180,9 @@ Final prompt 只允許輸出一則 Conventional Commits 訊息，並納入 type 
 
 ## Call budget 與 trace
 
-`CallBudgetBackend` 包裝 adapter，在每次呼叫前檢查硬上限並記錄已用次數。Codex／Claude 預設 12，aichat 為無上限。
+`CallBudgetBackend` 包裝 adapter，在每次 map、reduce、final 或 repair 呼叫前檢查硬上限並記錄已用次數。Codex／Claude 預設 12，aichat 為無上限；格式 repair 無論 backend 均最多一次。
 
-`trace_model_call` 在設定 `GIT_AC_TRACE_FILE` 時記錄每次 stage 的 metadata。例外與空輸出也會產生 failure event；若 trace 寫入失敗，整個流程中止。
+`trace_model_call` 在設定 `GIT_AC_TRACE_FILE` 時記錄每次 stage（包含 repair）的 metadata。例外與空輸出也會產生 failure event；若 trace 寫入失敗，整個流程中止。
 
 ## Commit message validator
 

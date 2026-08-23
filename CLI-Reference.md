@@ -138,7 +138,7 @@ git ac -p -m "修正登入逾時，對應 issue #123"
 
 ### `-p`
 
-Preview 模式：呼叫 backend、產生並驗證 commit message，將結果輸出到 stdout，但不建立 commit。
+Preview 模式：呼叫 backend、產生並驗證 commit message，將結果輸出到 stdout，但不建立 commit。首次格式驗證失敗時，會以相同 backend／model 自動 repair 一次。
 
 ```sh
 git ac -p
@@ -154,7 +154,7 @@ Estimate 模式：
 - 不要求選定 backend CLI 已安裝。
 - 不 commit。
 - 不改變真實 index。
-- 顯示分析與排除的檔案、文字行數、payload 大小、map chunk 數、最低呼叫數、backend 上限與規模建議。
+- 顯示分析與排除的檔案、文字行數、payload 大小、map chunk 數、最低呼叫數、條件式 repair、backend 上限與規模建議。
 
 ```sh
 git ac -e
@@ -164,7 +164,7 @@ git ac --estimate --backend claude --model sonnet -t feat \
 
 `-e` 可搭配 backend、model、type 與 message，但不可與 `-p` 同時使用。
 
-Estimate 的最低呼叫數是根據目前 diff 與 prompt budget 計算的 map chunks 加 final；若後續摘要仍過大而需要 reduce，實際呼叫數可能增加。
+Estimate 的最低呼叫數是根據目前 diff 與 prompt budget 計算的 map chunks 加 final；若後續摘要仍過大而需要 reduce，實際呼叫數可能增加。最低呼叫數不包含首次格式驗證失敗時才會執行的一次 repair；repair 仍受選定 backend 的 call cap 限制。
 
 ## 設定指令
 
@@ -288,7 +288,7 @@ Refs: #123
 - 支援 `Refs:`、`Closes:`、`Fixes:`、`Relates-to:` 等 footer。
 - 拒絕空訊息、NUL、code fence、重複標題、無效格式或未允許 type。
 
-模型輸出不符合規則時不會自動改寫任意內容或 commit；只有使用者明確指定 type 時允許進行前述 type 替換。
+模型輸出首次不符合規則時，git-ac 會把同一份 diff／彙整證據與 validator 錯誤交給相同 backend／model，重新產生一次；不會提供首次無效輸出，也不會切換 backend。repair 結果仍須通過完整 validator，否則不 commit 並保留 staged snapshot。只有使用者明確指定 type 時，才允許在 validator 前以 deterministic 方式進行前述 type 替換。
 
 ## Exit code 與輸出
 
@@ -297,4 +297,4 @@ Refs: #123
 - argparse 的語法錯誤依其標準行為回傳非零值。
 - 非 `config` 錯誤會附上可重試指令；model 與 `--message` 會以 placeholder 隱藏，互動選擇的 type 也不回顯，直接指定的 type 則會保留。
 
-正式 commit 成功時輸出 `git commit` 的摘要；preview 將 commit message 輸出到 stdout，進度與資料去向寫到 stderr。
+正式 commit 成功時輸出 `git commit` 的摘要；preview 將 commit message 輸出到 stdout，進度、資料去向、repair 狀態與實際模型呼叫次數寫到 stderr。

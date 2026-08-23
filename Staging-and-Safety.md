@@ -29,10 +29,10 @@ git diff --cached
 1. 解析設定並完成 backend preflight。
 2. 執行 `git add -A`。
 3. 建立 staged tree snapshot。
-4. 分析 diff 並呼叫模型。
-5. 再次建立 staged tree snapshot 並比對。
-6. 驗證 commit message。
-7. 以該訊息執行一次 `git commit`。
+4. 分析 diff、執行 map-reduce 並呼叫 final。
+5. 驗證 commit message；首次格式失敗時先比對 snapshot，再視需要呼叫一次 repair 並重新驗證。
+6. 再次建立 staged tree snapshot 並與步驟 3 比對。
+7. 以通過驗證的訊息執行一次 `git commit`。
 
 Backend preflight 失敗時不會先改變 index。`git add -A` 會遵守 Git ignore 規則。
 
@@ -55,7 +55,7 @@ git-ac 使用 `git write-tree` 取得模型處理前後的 staged tree ID。兩�
 模型處理期間 staged snapshot 已改變；已中止，請檢查 index 後重試。
 ```
 
-這可防止長時間模型呼叫期間，另一個程序或使用者改動 index 後仍用舊 prompt 建立 commit。
+這可防止長時間模型呼叫期間，另一個程序或使用者改動 index 後仍用舊 prompt 建立 commit。首次格式失敗時也會在 repair 前先比對一次；若 index 已變動，不會再呼叫模型。
 
 工作目錄的 unstaged 內容不是該 snapshot 的一部分；已有 staged 內容時，git-ac 不會把它們加入。
 
@@ -85,11 +85,11 @@ git-ac 使用 `git write-tree` 取得模型處理前後的 staged tree ID。兩�
 
 git-ac 沒有以總 diff bytes 設定固定拒絕上限。每個 prompt 的 byte budget 為 48,000 UTF-8 bytes：
 
-1. 小型 payload 直接進入 final。
+1. 小型 payload 能同時放入 final 與可能的 repair prompt 時，直接進入 final。
 2. 大型 payload 先依檔案、hunk／行邊界與 UTF-8 bytes 分塊。
 3. 各區塊執行 map 摘要。
 4. 摘要過大時執行 recursive reduce。
-5. 彙整結果進入 final，產生一則 commit message。
+5. 彙整結果進入 final，產生一則 commit message；同一份結果會保留供條件式 repair 使用。
 
 分塊會保留來源路徑、Git status、breaking change 證據與 `FACT_` 語意標記。Reduce 最多 12 層；若仍無法放進 final prompt，指令會中止。
 
@@ -104,7 +104,7 @@ GIT_AC_CODEX_MAX_CALLS=16 git ac -c -p
 GIT_AC_CLAUDE_MAX_CALLS=16 git ac --claude -p
 ```
 
-若已知 map chunks 加 final 的最低呼叫數超過 cap，會在送出第一個模型 request 前中止。若 reduce 讓實際呼叫增加，執行中也會在超過 cap 前停止。
+若已知 map chunks 加 final 的最低呼叫數超過 cap，會在送出第一個模型 request 前中止。若 reduce 或條件式 repair 讓實際呼叫增加，執行中也會在超過 cap 前停止。
 
 先執行：
 
@@ -120,23 +120,26 @@ Estimate 會輸出：
 - 有效分析 payload 大小。
 - 直接 final 或 map chunk 規劃。
 - 最低模型呼叫數。
+- 首次格式驗證失敗時最多額外一次 repair。
 - 是否落在 cloud backend 目前 call cap 內。
 - 小型、中型、大型或超大型建議。
 
-Estimate 不呼叫模型；最低呼叫數不包含尚未能預知的額外 reduce rounds。
+Estimate 不呼叫模型；最低呼叫數不包含尚未能預知的額外 reduce rounds 或條件式 repair。
 
 ## Commit message 驗證
 
 模型結果必須符合[CLI 參考](CLI-Reference)所列的 Conventional Commits、type、繁體中文、body/footer 與禁止內容規則。
 
-驗證失敗時：
+首次驗證失敗時：
 
-- 不建立 commit。
-- 不嘗試讓另一個 backend 修正。
-- 保留 staged snapshot。
-- 顯示可重試指令，但隱藏 `--message` 原文。
+- 先確認 staged snapshot 未改變；若已改變就直接中止，不執行 repair。
+- 使用相同 backend／model，以原始 final 證據與 validator 錯誤重新產生一次。
+- 不把首次無效輸出加入 repair prompt，也不切換 backend。
+- repair 仍受 prompt budget 與既有 call cap 限制。
 
-只有明確指定 `-t/--type` 時，git-ac 允許把模型標題中原本的有效 type 替換為指定值；其餘內容不做自由改寫。
+repair 後仍驗證失敗、repair 呼叫失敗或 call cap 已耗盡時，不建立 commit、保留 staged snapshot，並顯示不含模型原文與 `--message` 原文的錯誤及可重試指令。Backend timeout、連線／執行失敗、空輸出、Git commit／hook 失敗不屬於格式錯誤，不會觸發 repair。
+
+只有明確指定 `-t/--type` 時，git-ac 允許把模型標題中原本的有效 type 替換為指定值；repair 是依相同證據重新產生，不在本機自由改寫其他內容。
 
 ## Commit 階段
 
