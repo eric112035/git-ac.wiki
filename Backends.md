@@ -154,7 +154,7 @@ git-ac 不直接回顯 Codex stderr，而會將常見錯誤分類為：
 - 用量或速率限制不足。
 - 其他指定模型呼叫失敗。
 
-失敗後不 fallback，並保留 staged snapshot。
+失敗後不 fallback，並保留選定的 staged／`HEAD` snapshot。
 
 ## Claude
 

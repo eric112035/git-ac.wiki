@@ -2,7 +2,7 @@
 
 ## 設計目標
 
-git-ac 將使用者已決定的 staged snapshot 轉成一則繁體中文 Conventional Commits 訊息，並且只建立一個 commit。
+git-ac 將使用者已決定的 staged snapshot，或目前 `HEAD` commit 的既有 diff，轉成一則繁體中文 Conventional Commits 訊息；一般模式只建立一個 commit，reword 模式只替換目前 commit 的 message。
 
 架構上的長期邊界：
 
@@ -55,6 +55,7 @@ git-ac-wiki/  →  git@github.com:eric112035/git-ac.wiki.git
 - TOML 讀取、驗證及原子寫入。
 - Backend／model 解析。
 - Git staging 與 snapshot 管理。
+- `HEAD` commit、第一個 parent 與 root empty-tree 的 reword diff source。
 - Diff 篩選、行數統計與分塊。
 - Prompt 建立與 recursive map-reduce。
 - aichat、Codex、Claude orchestration。
@@ -91,13 +92,13 @@ CLI
  └─ commit workflow
      ├─ parse guidance + resolve backend/model
      ├─ locate Git repository
-     ├─ choose existing staged or simulated/real git add -A
+     ├─ choose existing staged、simulated/real git add -A，或 HEAD diff source
      ├─ enumerate changes + build safe diff units
      ├─ estimate，或 backend preflight
      ├─ snapshot before
      ├─ direct final 或 map → recursive reduce → final
      ├─ validate message + snapshot after
-     └─ preview，或 exactly one git commit -F
+     └─ preview，或 exactly one git commit -F / git commit --amend --only -F
 ```
 
 ## Staging 與 Git objects
@@ -115,11 +116,13 @@ CLI
 
 Snapshot 以 `git write-tree` 的 tree ID 表示；模型前後必須一致。
 
+`-r／--reword` 不讀取真實 index 作為 diff source。它先解析固定的 `HEAD^{commit}` object ID，再以 `git rev-list --parents -n 1` 取得第一個 parent；root commit 則透過 `git hash-object -t tree --stdin` 取得符合 repository SHA-1／SHA-256 格式的 empty-tree ID。Reword snapshot 以原始 `HEAD` object ID 表示，列舉 diff、repair 與 amend 前都必須維持一致。
+
 ## Diff unit 與排除規則
 
-檔案列表以 `git diff --cached --name-status -z --find-renames` 取得，使用 NUL delimiter 以安全處理空白、換行或其他特殊路徑。
+一般模式的檔案列表以 `git diff --cached --name-status -z --find-renames` 取得；reword 模式改用 `git diff --name-status -z --find-renames <base-tree> <head-commit>`。兩者都使用 NUL delimiter 以安全處理空白、換行或其他特殊路徑。
 
-未排除內容以 `git diff --cached --no-color --no-ext-diff --find-renames --unified=3` 取得。下列項目只留下 metadata：
+未排除內容使用相同 diff source 加上 `--no-color --no-ext-diff --find-renames --unified=3` 取得。下列項目只留下 metadata：
 
 - deleted file。
 - lockfile。
@@ -170,7 +173,7 @@ Final prompt 只允許輸出一則 Conventional Commits 訊息，並納入 type 
 
 ### Repair
 
-Final 輸出首次未通過 validator 時，orchestration 會先重查 staged snapshot；snapshot 未改變才以相同 backend／model 呼叫一次 repair。Repair prompt 使用原 final payload、validator 錯誤、type 與 `--message` guidance，不包含首次無效輸出。修復結果再次執行完整 validator，不形成循環，也不切換 backend。
+Final 輸出首次未通過 validator 時，orchestration 會先重查選定的 staged tree ID 或 `HEAD` object ID；snapshot 未改變才以相同 backend／model 呼叫一次 repair。Repair prompt 使用原 final payload、validator 錯誤、type 與 `--message` guidance，不包含首次無效輸出。修復結果再次執行完整 validator，不形成循環，也不切換 backend。
 
 Backend failure、timeout、空輸出、call cap、snapshot race 與 Git commit failure 不會觸發格式 repair。Repair 自身失敗時會保留首次驗證原因，但不輸出模型原文。
 
@@ -241,6 +244,7 @@ uv run python -m unittest discover -s tests -v
 - 設定解析、權限、schema 與 symlink 拒絕。
 - Backend/model precedence。
 - Partial staging、隔離 index 與 snapshot 改變。
+- Reword 的 short／long option、root／merge diff source、message-only amend、HEAD race 與 staged／working tree 隔離。
 - Backend 隔離 flags 與無 fallback。
 - Preview、estimate、正式單一 commit。
 - Diff 排除、Unicode 分塊與 recursive reduce。

@@ -269,9 +269,51 @@ git diff --cached
 
 確認 staging 符合預期後重新 preview／執行。不要在 `git ac` 運作期間同時執行 `git add`、`git reset` 或其他會修改 index 的工具。
 
-## `Git commit 階段失敗`
+## Reword 找不到可分析的 `HEAD`
 
-Staged 內容仍保留。常見檢查：
+`git ac -r／--reword` 需要目前已有一個包含 diff 的 commit：
+
+- 尚未建立第一個 commit 時，會回報沒有可 reword 的 `HEAD`。
+- `HEAD` 是 empty commit、相對第一個 parent 沒有 diff 時，會回報沒有可分析的 diff。
+
+先確認：
+
+```sh
+git log -1 --oneline
+git show --stat HEAD
+```
+
+Reword 不會改為分析 working tree，也不會自動 stage 內容。
+
+## Reword 分析期間 `HEAD` 已改變
+
+表示模型處理期間另一個程序、rebase、merge 或使用者移動了 `HEAD`。git-ac 會中止，不會用舊 diff 改寫新的 `HEAD`。檢查目前狀態後重新執行：
+
+```sh
+git status
+git log -2 --oneline
+git show --stat HEAD
+git ac -r -p
+```
+
+## Reword 沒有納入 staged／working tree 內容
+
+這是預期的安全邊界。`-r／--reword` 固定分析目前 commit 的 tree 相對第一個 parent，只替換 message；目前 index、partial staging、unstaged 與 untracked 內容都會保留但不會送給模型。
+
+若要提交新的內容，先完成一般 `git ac`；若只要補充舊 commit 的目的或 footer，使用 `-m`：
+
+```sh
+git ac -r -p -m "補充設計理由或 issue #123"
+git ac -r -m "補充設計理由或 issue #123"
+```
+
+## Reword 後 commit hash 改變
+
+Reword 透過 message-only amend 建立新的 commit object，因此即使 tree 與 parents 不變，hash 仍會改變。尚未推送時可正常繼續工作；若舊 commit 已推送，先與協作者確認遠端歷史改寫。git-ac 不會自動 commit 其他內容、push 或 force push。
+
+## `Git commit`／`Git reword` 階段失敗
+
+一般 commit 的 staged 內容仍保留；reword 若回報「原 HEAD 未改寫」，目前 commit 仍是原 object。常見檢查：
 
 ```sh
 git status

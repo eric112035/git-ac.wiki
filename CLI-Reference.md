@@ -6,6 +6,7 @@
 git ac [--backend aichat|codex|claude] [--model MODEL]
        [-c | --claude]
        [-t [TYPE]] [-m MESSAGE]
+       [-r|--reword]
        [-p] [-e|--estimate]
 
 git ac config show
@@ -136,6 +137,37 @@ git ac -p -m "修正登入逾時，對應 issue #123"
 
 它不是完整 commit message，也不會繞過輸出驗證。
 
+### `-r`、`--reword`
+
+從目前 `HEAD` commit 的 diff 重新產生完整訊息：
+
+```sh
+git ac -r
+git ac --reword
+git ac -r -t fix
+git ac -r -m "補充原 commit 的設計理由或 issue #123"
+```
+
+`-r` 與 `--reword` 完全等價。Reword 模式：
+
+- 固定分析目前 `HEAD`，不分析或提交目前 staged、unstaged、untracked 內容。
+- 一般 commit 相對第一個 parent；root commit 相對空 tree；merge commit 相對第一個 parent。
+- 不把舊 commit message 送給模型；要保留的目的、footer、sign-off 或 issue reference 必須透過 `-m` 提供。
+- 沿用 backend、model、type、map-reduce、validator、repair 與 call cap。
+- 通過驗證後執行 `git commit --amend --only -F <private-temporary-file>`，保留原 tree、parents、author、真實 index 與 working tree。
+- 照常執行 commit hooks 與簽章設定，不使用 `--no-verify`。
+
+Reword 會建立新的 commit object、更新 committer metadata 並改變 commit hash。若舊 commit 已推送，後續同步可能需要協調並改寫遠端歷史；git-ac 不會自動 push。
+
+可先 preview 或 estimate：
+
+```sh
+git ac -r -p
+git ac -r -e
+```
+
+沒有 `HEAD`、目前 `HEAD` 是沒有 diff 的 empty commit，或分析期間 `HEAD` 被其他程序移動時，指令會在改寫前中止。
+
 ### `-p`
 
 Preview 模式：呼叫 backend、產生並驗證 commit message，將結果輸出到 stdout，但不建立 commit。首次格式驗證失敗時，會以相同 backend／model 自動 repair 一次。
@@ -145,6 +177,8 @@ git ac -p
 ```
 
 若執行前沒有 staged 內容，`-p` 使用隔離 index 模擬 `git add -A`，不改變真實 index。
+
+搭配 `-r／--reword` 時，`-p` 改為預覽目前 `HEAD` diff 產生的新訊息，不使用隔離 index，也不改變 `HEAD`。
 
 ### `-e`、`--estimate`
 
@@ -163,6 +197,8 @@ git ac --estimate --backend claude --model sonnet -t feat \
 ```
 
 `-e` 可搭配 backend、model、type 與 message，但不可與 `-p` 同時使用。
+
+搭配 `-r／--reword` 時，estimate 的來源固定為目前 `HEAD` diff，不分析目前 index 或 working tree。
 
 Estimate 的最低呼叫數是根據目前 diff 與 prompt budget 計算的 map chunks 加 final；若後續摘要仍過大而需要 reduce，實際呼叫數可能增加。最低呼叫數不包含首次格式驗證失敗時才會執行的一次 repair；repair 仍受選定 backend 的 call cap 限制。
 
@@ -288,7 +324,7 @@ Refs: #123
 - 支援 `Refs:`、`Closes:`、`Fixes:`、`Relates-to:` 等 footer。
 - 拒絕空訊息、NUL、code fence、重複標題、無效格式或未允許 type。
 
-模型輸出首次不符合規則時，git-ac 會把同一份 diff／彙整證據與 validator 錯誤交給相同 backend／model，重新產生一次；不會提供首次無效輸出，也不會切換 backend。repair 結果仍須通過完整 validator，否則不 commit 並保留 staged snapshot。只有使用者明確指定 type 時，才允許在 validator 前以 deterministic 方式進行前述 type 替換。
+模型輸出首次不符合規則時，git-ac 會把同一份 diff／彙整證據與 validator 錯誤交給相同 backend／model，重新產生一次；不會提供首次無效輸出，也不會切換 backend。repair 結果仍須通過完整 validator，否則不建立或改寫 commit，並保留選定的 staged／`HEAD` snapshot。只有使用者明確指定 type 時，才允許在 validator 前以 deterministic 方式進行前述 type 替換。
 
 ## Exit code 與輸出
 
@@ -297,4 +333,4 @@ Refs: #123
 - argparse 的語法錯誤依其標準行為回傳非零值。
 - 非 `config` 錯誤會附上可重試指令；model 與 `--message` 會以 placeholder 隱藏，互動選擇的 type 也不回顯，直接指定的 type 則會保留。
 
-正式 commit 成功時輸出 `git commit` 的摘要；preview 將 commit message 輸出到 stdout，進度、資料去向、repair 狀態與實際模型呼叫次數寫到 stderr。
+正式 commit 或 reword 成功時輸出 `git commit` 的摘要；preview 將 commit message 輸出到 stdout，進度、分析來源、資料去向、repair 狀態與實際模型呼叫次數寫到 stderr。

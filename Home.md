@@ -1,6 +1,6 @@
 # git-ac Wiki
 
-`git ac` 會從 Git staged snapshot 產生一則繁體中文 Conventional Commits 訊息，驗證結果後建立單一 commit。
+`git ac` 會從 Git staged snapshot 或目前 `HEAD` commit 的 diff 產生一則繁體中文 Conventional Commits 訊息，驗證結果後建立單一 commit，或只替換目前 commit 的 message。
 
 > **平台限制：** 目前僅支援並驗證 macOS 與 zsh。Linux、Windows 及其他 shell 尚不在支援範圍。
 
@@ -19,7 +19,7 @@
 
 ## 核心保證
 
-- 只建立一個 commit，不由 AI 拆分 commit 或改變使用者既有的 staging 邊界。
+- 一般模式只建立一個 commit；reword 模式只替換目前 commit 的 message，不由 AI 拆分 commit、改變 tree 或改動 staging 邊界。
 - backend 失敗時不自動 fallback；服務與資料去向必須由使用者明確決定。
 - `-p` 與 `-e` 在沒有 staged 內容時使用隔離 index，不改變真實 index。
 - 模型輸出必須通過 Conventional Commits、繁體中文與 snapshot 一致性驗證。

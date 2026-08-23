@@ -159,6 +159,24 @@ git show --stat --oneline HEAD
 git status --short
 ```
 
+## 7. 重新產生目前 commit message
+
+若剛建立的訊息需要調整 type、目的或 body，可先預覽目前 `HEAD` diff 重新產生的訊息：
+
+```sh
+git ac -r -p
+git ac -r -p -t fix
+git ac -r -p -m "補充設計理由或 issue #123"
+```
+
+確認後移除 `-p`：
+
+```sh
+git ac -r -t fix -m "補充設計理由或 issue #123"
+```
+
+`-r` 等同 `--reword`。它只替換目前 commit 的完整訊息，不納入目前 staged、unstaged 或 untracked 內容；舊訊息也不會送給模型。Commit tree 與 parents 保持不變，但 commit hash 會改變。若舊 commit 已推送，先與協作者確認遠端歷史改寫的影響。
+
 ## 下一步
 
 - 所有旗標與 config 指令：[CLI 參考](CLI-Reference)
