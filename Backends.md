@@ -1,14 +1,17 @@
 # Backend
 
-git-ac 支援三個公開 backend：`aichat`、`codex`、`claude`。`aitext` 與 oMLX 不是 backend：前者是內部 wrapper，後者可作為 aichat 使用的 client／endpoint。
+git-ac 支援四個公開 backend：`afm`、`aichat`、`codex`、`claude`。`aitext` 與 oMLX 不是 backend：前者是內部 wrapper，後者可作為 aichat 使用的 client／endpoint。
 
 ## 比較
 
 |Backend|執行路徑|未設定 model 時|資料去向|預設呼叫上限|
 |---|---|---|---|---|
-|`aichat`|`git-ac → aitext → aichat`|aichat 預設 model|由 aichat client／endpoint 決定|未設定|
-|`codex`|`git-ac → codex exec`|`gpt-5.6-luna`|OpenAI|12|
-|`claude`|`git-ac → claude --print`|`haiku` alias|Claude Code 使用的服務|12|
+|`afm`|`git-ac → fm respond`|只支援 `system`|本機 Apple Foundation Model|快速 2／完整 12|
+|`aichat`|`git-ac → aitext → aichat`|aichat 預設 model|由 aichat client／endpoint 決定|快速 2／完整 12|
+|`codex`|`git-ac → codex exec`|`gpt-5.6-luna`|OpenAI|快速 2／完整 12|
+|`claude`|`git-ac → claude --print`|`haiku` alias|Claude Code 使用的服務|快速 2／完整 12|
+
+快速／完整模式的總期限預設 120／300 秒，`-T` 可覆寫；涵蓋 preflight、整理、token 計數與生成，Git commit／hook 不計入。每次外部程序使用既有單次 timeout 與剩餘期限的較小值。`-n` 僅完整模式，CLI 優先於對應明確環境上限，再採預設 12；快速模式也尊重更嚴格的環境上限。
 
 Backend 失敗時指令中止，不自動改用其他 backend。這可避免在未經確認的情況下改變資料去向、model、成本或輸出品質。
 
@@ -18,6 +21,7 @@ Backend 失敗時指令中止，不自動改用其他 backend。這可避免在�
 
 ```sh
 git ac config set backend aichat
+git ac config set backend afm
 git ac config set backend codex
 git ac config set backend claude
 ```
@@ -26,6 +30,7 @@ git ac config set backend claude
 
 ```sh
 git ac --backend aichat -p
+git ac --backend afm -p
 git ac -c -p
 git ac --claude -p
 ```
@@ -36,6 +41,30 @@ git ac --claude -p
 git ac config show
 git ac config check
 ```
+
+## Apple Foundation Models（AFM）
+
+需要 macOS 27 的官方 `fm`、支援 Apple Intelligence 的 Mac、已同意 fm 授權，以及已啟用並下載完成的模型。這條路線不使用第三方同名 `afm` CLI、aichat、Python SDK 或 HTTP server。
+
+```sh
+git ac --backend afm config check
+git ac --backend afm -p
+git ac config set backend afm
+```
+
+Preflight 在自動 staging 前依序執行 `fm license --status`、`fm available --model system`，各限 10 秒；不產生模型回應。授權尚未同意或狀態不明時，顯示 `sudo fm license`，由使用者自行閱讀與同意，再重跑 check。模型停用、下載未完成或不支援的環境會顯示對應提示，不自動切換 backend。
+
+每次獨立呼叫：
+
+```text
+fm respond --model system --no-stream --greedy
+```
+
+完整 UTF-8 prompt 經 stdin 傳入，不保存 transcript、不沿用 session、不啟用工具。`--model`、`GIT_AC_AFM_MODEL` 與 `[models].afm` 都只接受 `system`；省略時亦使用 `system`。資料不離開本機。
+
+完整 prompt 以 `fm count-tokens --quiet` 確認不超過 3,000 tokens（計數每次限 10 秒），包括固定指令、使用者參考資訊及資料；這是保守輸入預算，不是 Apple 模型 context 上限。超出時，快速模式依來源選樣，完整模式依來源分塊，再重新計數；不可容納的標頭／參考資訊會明確中止。Final 預留 repair 錯誤說明的容量。
+
+AFM 目前供明確選用；內建預設維持 aichat，直到固定 ground-truth 三輪品質驗收全部通過。系統更新可能更換模型，因此 `system` 並非固定權重版本。
 
 ## aichat
 
@@ -89,7 +118,7 @@ git-ac 不解析或修改 aichat YAML，也無法從 backend 名稱保證資料�
 
 ### Timeout 與失敗
 
-每次 aichat 呼叫預設 timeout 為 120 秒，可用 `GIT_AC_MODEL_TIMEOUT` 調整。aichat exit code 非零、輸出為空或 timeout 都會中止，不會切換到 Codex 或 Claude。
+每次 aichat 呼叫預設 timeout 為 120 秒，可用 `GIT_AC_MODEL_TIMEOUT` 調整。完整 prompt 預設 24,000 UTF-8 bytes，`GIT_AC_AICHAT_PROMPT_BYTES` 可設為 8,000–48,000。Exit code 非零、空輸出或 final／repair 逾時會中止；map／reduce 逾時先清理整組子程序，只拆該批一次再重試，子批次失敗即中止。此有限重試亦適用 AFM，不適用 Codex／Claude，且不切換 backend。
 
 ## Codex
 
@@ -136,10 +165,10 @@ git ac --backend codex --model gpt-5.6-terra -p
 
 ### 資料與呼叫上限
 
-執行前會顯示 staged diff 與 `--message` 參考資訊將傳送至 OpenAI。預設最多 12 次呼叫：
+執行前會顯示 staged diff 與 `--message` 參考資訊將傳送至 OpenAI。快速模式預設最多 2 次生成；`-f` 完整模式預設最多 12 次，可用 `-n` 覆寫：
 
 ```sh
-GIT_AC_CODEX_MAX_CALLS=16 git ac -c -p
+GIT_AC_CODEX_MAX_CALLS=16 git ac -c -f -p
 ```
 
 若大型 diff 在 map 階段已知最低呼叫數超過上限，會在送出第一個 request 前中止。執行過程若因 reduce 額外增加呼叫，也會在下一次呼叫前受硬上限保護。
@@ -201,10 +230,10 @@ git ac --backend claude --model sonnet -p
 
 ### 資料與呼叫上限
 
-執行前會顯示 staged diff 與 `--message` 參考資訊將傳送至 Claude Code。預設最多 12 次呼叫：
+執行前會顯示 staged diff 與 `--message` 參考資訊將傳送至 Claude Code。快速模式預設最多 2 次生成；`-f` 完整模式預設最多 12 次，可用 `-n` 覆寫：
 
 ```sh
-GIT_AC_CLAUDE_MAX_CALLS=16 git ac --claude -p
+GIT_AC_CLAUDE_MAX_CALLS=16 git ac --claude -f -p
 ```
 
 呼叫上限的 preflight 與執行中保護方式和 Codex 相同。

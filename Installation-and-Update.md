@@ -28,7 +28,6 @@ cd git-ac
 ```sh
 ./scripts/setup-git-ac.sh install
 source ~/.zshrc
-./scripts/setup-git-ac.sh check
 git ac -h
 ```
 
@@ -38,6 +37,7 @@ git ac -h
 2. 將 `src/git_ac.py` 安裝為 `$HOME/bin/git-ac`，權限為 `0755`。
 3. 在 `~/.zshrc` 加入一組具名且可重複使用的 PATH 管理區塊。
 4. 設定全域 `alias.ac` 為 `!git-ac`。
+5. 檢查目前選定 backend；未就緒時顯示引導並保留安裝成果，安裝仍回傳成功。設定好 backend 後執行 `./scripts/setup-git-ac.sh check`。
 
 管理區塊內容等同：
 
@@ -60,15 +60,33 @@ fi
 |動作|行為|
 |---|---|
 |`install`|安裝或重新安裝執行檔，管理 PATH 並設定 Git alias；省略動作時為預設|
-|`update`|只以目前 repository 的 `src/git_ac.py` 更新既有 `$HOME/bin/git-ac`|
-|`check`|檢查執行檔、PATH 管理區塊、全域 alias 與 help|
+|`update`|以目前 `src/git_ac.py` 更新既有 `$HOME/bin/git-ac`，再檢查 backend 並提供引導；不改設定|
+|`check`|檢查執行檔、PATH 管理區塊、全域 alias、help 與目前 backend；任一未就緒時回傳失敗|
 |`help`|顯示 setup script 說明|
 
 `update` 不會建立缺少的安裝；若 `$HOME/bin/git-ac` 不存在，請先執行 `install`。
 
+## 準備 AFM backend
+
+需要 macOS 27 內建的 `fm`、支援 Apple Intelligence 的 Mac，且已啟用並下載模型；不用安裝 aichat、額外 SDK 或常駐服務。
+
+```sh
+fm license --status
+git ac --backend afm config check
+```
+
+若授權尚未同意，使用者自行執行 `sudo fm license` 閱讀並同意。這項設定適用整台機器；git-ac 不會自動接受條款或執行 sudo。完成後：
+
+```sh
+git ac config set backend afm
+./scripts/setup-git-ac.sh check
+```
+
+更新 git-ac 不覆寫已明確設定的 backend；AFM 品質門檻未全數通過前，內建預設保留 aichat。
+
 ## 準備 aichat backend
 
-只有 `aichat` backend 需要這一節。Codex 與 Claude 不經過 aichat 或 `aitext`。
+只有 `aichat` backend 需要這一節。AFM、Codex 與 Claude 不經過 aichat 或 `aitext`。
 
 先安裝 aichat：
 

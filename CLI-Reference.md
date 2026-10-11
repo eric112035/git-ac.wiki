@@ -3,11 +3,12 @@
 ## 指令總覽
 
 ```text
-git ac [--backend aichat|codex|claude] [--model MODEL]
+git ac [--backend afm|aichat|codex|claude] [--model MODEL]
        [-c | --claude]
        [-t [TYPE]] [-m MESSAGE]
        [-r|--reword]
        [-p] [-e|--estimate]
+       [-f|--full] [-n|--max-calls CALLS] [-T|--max-time SECONDS]
 
 git ac config show
 git ac config check
@@ -21,12 +22,37 @@ git ac config unset model BACKEND
 
 執行 `git ac -h` 可查看目前安裝版本的 help。
 
+## 快速與完整模式
+
+`git ac` 預設快速模式，`-p`、`-e` 與 `-r` 也沿用快速模式；不需要額外參數。
+
+```sh
+git ac
+git ac -p
+git ac -f
+git ac -f -e
+git ac -f -n 24 -T 600
+```
+
+|參數|用途|
+|---|---|
+|`-f`、`--full`|完整可分析文字經 map-reduce；預設 12 次生成、300 秒|
+|`-n CALLS`、`--max-calls CALLS`|僅完整模式，正整數；CLI > 既有對應 backend 明確上限環境變數 > 預設 12|
+|`-T SECONDS`、`--max-time SECONDS`|兩種模式皆可用，正整數總秒數；快速預設 120、完整預設 300|
+
+快速模式最多 final＋必要時一次 repair，共 2 次生成，並尊重既有更嚴格的 backend 環境上限。內容同時放得進 final／repair 才完整納入，否則選取代表片段；不跑 map-reduce、不自動切換模式或 backend。完整模式最低呼叫數超過上限時，在任何生成前中止；失敗、拆批重試、reduce、final、repair 都計入上限。估算最低值不含未知 reduce、重試與 repair。
+
+總期限涵蓋 backend preflight、資料整理、token 計數與生成；所有外部程序受既有單次 timeout 與剩餘期限的較小值限制。到期清理程序，不再重試。Git commit／hook 不計入 AI 期限。錯誤重試指令保留這三個新參數；不新增持久設定欄位。
+
+輸入整理、選樣取捨與省略統計見 [Staging 與安全邊界](Staging-and-Safety#大型-diff)。
+
 ## 產生 commit message
 
 ### `--backend BACKEND`
 
 只覆寫本次執行的 backend。值只能是：
 
+- `afm`（只支援本機 `system` model）
 - `aichat`
 - `codex`
 - `claude`
@@ -91,7 +117,7 @@ git ac -p --type feat
 |`fix`|修正錯誤行為|
 |`docs`|只有文件變更|
 |`style`|只有格式或空白，不代表 UI 樣式功能|
-|`refactor`|不改外部行為的結構調整|
+|`refactor`|重整結構或重新命名，主要處理邏輯不變|
 |`perf`|改善效能|
 |`test`|只有測試變更|
 |`build`|建置、依賴或封裝|
@@ -132,7 +158,8 @@ git ac -p -m "修正登入逾時，對應 issue #123"
 - 最多 4,096 UTF-8 bytes。
 - 適合描述目的、術語、issue 編號或設計理由。
 - 程式行為、測試結果與相容性聲明仍須由 diff 支持。
-- 會加入 map、reduce 與 final prompt，因此也計入 48,000-byte prompt budget。
+- 會加入 map、reduce、final 與 repair prompt，計入所選 backend 的完整輸入預算：AFM 3,000 tokens、aichat 預設 24,000 bytes、Codex／Claude 48,000 bytes。
+- 明確要求保留且由證據支持的名稱或編號，生成提示會要求完整列出；標題放不下時使用 body。這是模型的生成要求，格式驗證器不保證完整語意，重要變更仍可先用 `-p` 檢視。
 - 不保存於設定檔或 trace；錯誤訊息中的 retry command 也不回顯原文。
 
 它不是完整 commit message，也不會繞過輸出驗證。
@@ -153,7 +180,7 @@ git ac -r -m "補充原 commit 的設計理由或 issue #123"
 - 固定分析目前 `HEAD`，不分析或提交目前 staged、unstaged、untracked 內容。
 - 一般 commit 相對第一個 parent；root commit 相對空 tree；merge commit 相對第一個 parent。
 - 不把舊 commit message 送給模型；要保留的目的、footer、sign-off 或 issue reference 必須透過 `-m` 提供。
-- 沿用 backend、model、type、map-reduce、validator、repair 與 call cap。
+- 沿用 backend、model、type、快速／完整模式、validator、repair、呼叫與時間預算。
 - 通過驗證後執行 `git commit --amend --only -F <private-temporary-file>`，保留原 tree、parents、author、真實 index 與 working tree。
 - 照常執行 commit hooks 與簽章設定，不使用 `--no-verify`。
 
@@ -188,7 +215,7 @@ Estimate 模式：
 - 不要求選定 backend CLI 已安裝。
 - 不 commit。
 - 不改變真實 index。
-- 顯示分析與排除的檔案、文字行數、payload 大小、map chunk 數、最低呼叫數、條件式 repair、backend 上限與規模建議。
+- 顯示模式、原始／整理後／實際納入大小、各檔案處理原因、選樣與省略量、呼叫／總時間預算、完整模式 map 批次與最低呼叫數。
 
 ```sh
 git ac -e
@@ -196,11 +223,15 @@ git ac --estimate --backend claude --model sonnet -t feat \
   -m "這次要統一 backend 設定介面"
 ```
 
-`-e` 可搭配 backend、model、type 與 message，但不可與 `-p` 同時使用。
+`-e` 可搭配 `-f`、`-n`（須加 `-f`）、`-T`、backend、model、type 與 message，但不可與 `-p` 同時使用。
 
 搭配 `-r／--reword` 時，estimate 的來源固定為目前 `HEAD` diff，不分析目前 index 或 working tree。
 
-Estimate 的最低呼叫數是根據目前 diff 與 prompt budget 計算的 map chunks 加 final；若後續摘要仍過大而需要 reduce，實際呼叫數可能增加。最低呼叫數不包含首次格式驗證失敗時才會執行的一次 repair；repair 仍受選定 backend 的 call cap 限制。
+完整模式 Estimate 的最低呼叫數是根據整理後 diff 與 prompt budget 計算的 map chunks 加 final；快速模式為一次 final；若後續摘要仍過大而需要 reduce，實際呼叫數可能增加。最低呼叫數不包含首次格式驗證失敗時才會執行的一次 repair；repair 仍受選定 backend 的 call cap 限制。
+
+AFM 使用保守 byte 估算，不需要 fm、授權或模型；實際 token 檢查可能調整批次數，因此顯示值不是精確最低值。aichat／AFM 的逾時拆批重試也會增加呼叫數。輸出另顯示完整 prompt 容量、單次 timeout 與總期限。
+
+若參考資訊本身超過保守 byte 估算容量，仍顯示檔案與 payload 規模，但批次／呼叫數標記為需正式 token 計數才能判定，不會僅因估算而拒絕有效請求。
 
 ## 設定指令
 
@@ -228,11 +259,14 @@ git ac config check
 
 不呼叫模型，只檢查目前選定 backend 的可離線條件：
 
+- AFM：`fm`、`fm license --status`、`fm available --model system`；各檢查最多 10 秒，不生成回應。
 - aichat：`aitext`、aichat、有效預設 model，或 override 是否存在於 `aichat --list-models`。
 - Codex：`codex` CLI 是否存在，以及 model ID 格式。
 - Claude：`claude` CLI 是否存在，以及 model ID 格式。
 
 Codex／Claude 的登入有效性、帳戶 model 存取權、額度與服務狀態只有正式呼叫時能由官方 CLI 判定。
+
+可用 `git ac --backend afm config check` 覆寫本次檢查的 backend，或加 `--model system`；這些 CLI 旗標放在 `config check` 前，不改動持久設定。
 
 ### `git ac config get backend`
 

@@ -8,9 +8,9 @@ git-ac 將使用者已決定的 staged snapshot，或目前 `HEAD` commit 的既
 
 - 目前只支援並驗證 macOS 與 zsh，不維護 Linux、Windows 或其他 shell 的相容流程。
 - AI 不改變 staging、不拆分 commit。
-- aichat-first 是預設，但可明確選擇官方 Codex CLI 或 Claude Code CLI。
+- AFM 可明確選用；固定 ground-truth 六案例連續三次全部通過之前，保留 aichat 預設。升級不得覆寫使用者明確選擇的 backend。
 - Backend 失敗不 fallback。
-- 大型 diff 透過分塊與 recursive map-reduce 處理，不使用總 diff bytes 的固定拒絕上限。
+- 預設快速模式完整納入可容納的整理後證據，超量時明示穩定選樣；完整模式 `-f` 才執行 recursive map-reduce，先檢查呼叫與時間預算，不使用總 diff bytes 固定拒絕上限。
 - Backend、預設 model、prompt budget、call cap 與設定 schema 都是版本化決策，變更時必須同步程式、測試、評測與文件。
 
 ## Repository 結構
@@ -91,12 +91,13 @@ CLI
  │   └─ load → validate → show/get/check 或 atomic write
  └─ commit workflow
      ├─ parse guidance + resolve backend/model
-     ├─ locate Git repository
+     ├─ start AI deadline + locate Git repository
      ├─ choose existing staged、simulated/real git add -A，或 HEAD diff source
-     ├─ enumerate changes + build safe diff units
-     ├─ estimate，或 backend preflight
+     ├─ backend preflight（estimate 略過，正式 auto staging 前執行）
+     ├─ enumerate changes + attributes/assets preparation
+     ├─ estimate，或 fast/full plan + budget preflight
      ├─ snapshot before
-     ├─ direct final 或 map → recursive reduce → final
+     ├─ fast final（完整／代表片段），或 full map → recursive reduce → final
      ├─ validate message + snapshot after
      └─ preview，或 exactly one git commit -F / git commit --amend --only -F
 ```
@@ -128,12 +129,15 @@ Snapshot 以 `git write-tree` 的 tree ID 表示；模型前後必須一致。
 - lockfile。
 - minified file。
 - binary diff。
+- 分析版本 `.gitattributes` 明確標記 linguist-generated=set／true 的建置產物。
+
+`compact_media_assets` 僅減量大型、可驗證解碼的單行媒體 data URI，保留 MIME、大小、雜湊及新增／刪除／未變更狀態。屬性以 cached index 或固定 commit 讀取，不依目錄名稱猜測。
 
 Diff 中的 additions／deletions 只計算 hunk 內的內容行。
 
 ## Prompt 與 map-reduce
 
-每個 prompt 上限為 48,000 UTF-8 bytes，包含固定指令與使用者 `--message`。
+完整 prompt 包含固定指令與使用者 `--message`。`configured_prompt_budget` 提供 backend 專屬策略：AFM 為 `TokenBudget`（3,000 tokens），aichat 預設 24,000 bytes（8,000–48,000 可調整），Codex／Claude 為 48,000 bytes。`prompt_fits`、規劃、生成與 repair 共用此策略。
 
 `prompt_for()` 會為所有 stage 建立相同的純文字 envelope：共同的角色與 untrusted-data 規則、選用的 `USER_GUIDANCE`、stage-specific task，以及包在 `<UNTRUSTED_DATA>` 內的 payload。完整字面結構與 direct-final 範例請見[送出的 prompt 格式](Staging-and-Safety#送出的-prompt-格式)。Backend adapter 只負責將這段文字經 stdin 送出，不會把它改寫成多輪 chat messages。
 
@@ -141,7 +145,8 @@ Diff 中的 additions／deletions 只計算 hunk 內的內容行。
 
 ```text
 小型變更：diff units ───────────────────────────────→ FINAL
-大型變更：diff chunks → MAP summaries → [REDUCE] ─→ FINAL
+快速超量：穩定代表片段 ───────────────────────────→ FINAL
+完整超量：diff chunks → MAP summaries → [REDUCE] ─→ FINAL
 格式失敗：FINAL 使用的同一份 payload + validator error → REPAIR
 ```
 
@@ -149,7 +154,15 @@ Diff 中的 additions／deletions 只計算 hunk 內的內容行。
 
 ### Direct final
 
-完整 payload 能同時放入 final 與預留 validator 錯誤的 repair prompt 時，只呼叫一次 final。若只放得進 final，仍會先進入 map-reduce，確保必要時可在相同 48,000-byte budget 內 repair。
+完整 payload 能同時放入 final 與預留 validator 錯誤的 repair prompt 時，只呼叫一次 final。若超量，快速模式經 `build_fast_plan` 選樣，完整模式才進入 map-reduce；兩者均預留 repair 容量。
+
+### 快速模式與預算
+
+`build_fast_plan` 先測完整 final／repair 容量；超量時限制 metadata 至可用容量四分之一且最多 4 KiB，依路徑穩定排序輪流取片段，檔內首尾交錯，每片最多 2 KiB，重複來源與文字行／hunk 座標。超長行只取 UTF-8 安全首尾並標示省略。最後以完整 prompt（AFM 為實際 token）再檢查；不符合時縮小容量重新公平選取。Prompt 限定只陳述可見證據，不保證涵蓋所有 breaking change。
+
+`analysis_metrics` 與 stderr／estimate 揭露模式、原始／整理後／納入／省略 bytes、資產減量、未列路徑、呼叫與時間預算；trace 僅記錄統計，不存正文。
+
+`CallBudgetBackend` 計入所有生成嘗試，每輪檢查已知剩餘工作，每次呼叫前硬檢查；完整模式最低 map＋final 超標則零次生成中止。快速最多 2 次，完整預設 12，`-n` > 明確 backend 環境上限 > 預設；快速尊重更嚴格環境上限。`analysis_time_limit` 從 preflight 前開始，以 monotonic deadline 限制 Git／preflight／token／模型程序，逾時清理 process group，使用獨立 `AnalysisTimeoutError` 避免進入拆批重試。Git commit／hook 在期限外。
 
 ### Map
 
@@ -169,7 +182,7 @@ Map summaries 若仍放不進 final，會再依 budget 拆分並 reduce。每層
 
 ### Final
 
-Final prompt 只允許輸出一則 Conventional Commits 訊息，並納入 type taxonomy、使用者指定 type 與 `--message` guidance。輸出仍由 deterministic validator 檢查，不只依賴 prompt。
+純公開 API／欄位重新命名且主要處理邏輯不變時，提示使用 refactor；新增能力使用 feat，修正證據顯示的既有錯誤才使用 fix。Breaking change 與 type 分開判斷。Final prompt 只允許輸出一則 Conventional Commits 訊息，並納入 type taxonomy、使用者指定 type 與 `--message` guidance。使用者明確要求保留、且證據支持的識別名稱或編號，須完整列出，不能只寫共同前綴或泛稱；標題容納不下時使用 body。重要設定值、預設比例／門檻及數值單位、公開 API 新舊名稱也必須保留；標題不足以容納必要資訊時使用 body。相同要求也適用 repair。輸出仍由 deterministic validator 檢查格式；validator 不會完整判斷 type、breaking change 或必要資訊是否符合 diff 語意。
 
 ### Repair
 
@@ -178,6 +191,12 @@ Final 輸出首次未通過 validator 時，orchestration 會先重查選定的 
 Backend failure、timeout、空輸出、call cap、snapshot race 與 Git commit failure 不會觸發格式 repair。Repair 自身失敗時會保留首次驗證原因，但不輸出模型原文。
 
 ## Backend adapter
+
+### AFM
+
+直接執行 `fm respond --model system --no-stream --greedy`，透過 stdin 傳入 prompt。Preflight 先檢查執行檔、license status、system availability，各最多 10 秒，授權由使用者自行同意。每次 request 獨立，不啟用工具、transcript 或 server。
+
+`TokenBudget` 使用 `fm count-tokens --quiet`，計數各最多 10 秒；同一程序以 prompt SHA-256 快取計數，不將 prompt 持久化。`stage_groups` 先依來源切片，再檢查完整 prompt tokens，必要時縮小切片並重新分組。Final 預留 validator 錯誤容量。Estimate 使用 UTF-8 byte 長度的保守近似，不需要 fm，並標明實際批次可能改變。
 
 ### aichat
 
@@ -195,9 +214,50 @@ Backend failure、timeout、空輸出、call cap、snapshot race 與 Git commit 
 
 ## Call budget 與 trace
 
-`CallBudgetBackend` 包裝 adapter，在每次 map、reduce、final 或 repair 呼叫前檢查硬上限並記錄已用次數。Codex／Claude 預設 12，aichat 為無上限；格式 repair 無論 backend 均最多一次。
+`CallBudgetBackend` 包裝 adapter，在每次 map、reduce、final 或 repair 呼叫前檢查硬上限並記錄已用次數。Codex／Claude 預設 12，aichat／AFM 為無上限；格式 repair 無論 backend 均最多一次。每次嘗試顯示輸入 bytes、單次與累計耗時。
+
+`run_model_process` 以新 session／process group 啟動四個 backend 的生成請求。Timeout 或取消時先對整組送 SIGTERM，最多等 0.5 秒，再送 SIGKILL 並收回程序／管線。`ModelTimeoutError` 與格式錯誤分開；只有 aichat／AFM 的 `invoke_summary` 會捕捉它，將原批次切成兩個較小、保留來源的子批次，驗證容量後各執行一次。子批次不再重試，完成摘要留在記憶體。Final／repair 不經此重試流程。
 
 `trace_model_call` 在設定 `GIT_AC_TRACE_FILE` 時記錄每次 stage（包含 repair）的 metadata。例外與空輸出也會產生 failure event；若 trace 寫入失敗，整個流程中止。
+
+## AFM 預設切換驗收
+
+在已就緒的 Mac 上，明確執行真實本機評測：
+
+```sh
+mkdir -p .test-workspace/tmp .test-workspace/uv-cache
+TMPDIR="$PWD/.test-workspace/tmp" \
+UV_CACHE_DIR="$PWD/.test-workspace/uv-cache" \
+uv run python -B tests/run_real_backend_eval.py \
+  --backend afm --repeats 3 --output .test-workspace/afm-release-gate.json
+```
+
+六個固定案例涵蓋運算子修正不可推論負數、修正搭配測試、功能搭配文件、breaking change、不可虛構行為及大型 map-reduce。新版評測（`evaluation_version: 3`）要求小型案例的必要內容證據全部保留，以各案例固定的字詞／識別名稱規則檢查，例如加法修正、10% 漸進推出、API 與欄位遷移、手動 rollback。小型案例不再要求複製 `FACT_` 字串，字面標記覆蓋率只作診斷；大型案例明確要求保留標記，因此仍須至少 75%。大型案例在完整模式須實際經過 map，AFM 另須經過 reduce；快速模式不要求 map，但必要事實、breaking change 與虛構內容門檻相同。每案連續三次全部通過才可改內建預設；未通過則 AFM 維持明確選用，保留 aichat 預設。
+
+評測另外檢查 type、禁止聲明、簡體字反例、snapshot 不變與未建立 commit；固定內容規則與文字反例檢查不能取代人工語意審閱，也不代表產品已有通用語意驗證器。報告只包含測試結果與效能／事實覆蓋 metadata，不保存 prompt、diff、完整輸出或參考資訊。所有 case repository 與 trace 由 finally 清理，僅明確命名的報告可保留。
+
+2026-09-26、macOS 27、`system`、預設 120 秒 timeout、180 KiB 大型 fixture 的舊版驗收結果（AFM 尚未以新版內容規則重跑）：
+
+|案例|三次通過數|未通過原因|
+|---|---|---|
+|arithmetic-no-inference|3／3|無|
+|small-fix|0／3|必要事實標記未保留|
+|mixed-feature|0／3|必要事實標記未保留|
+|breaking-change|0／3|breaking change 未標示，必要事實標記未保留|
+|hallucination-guard|0／3|應為 docs 卻產生 fix，必要事實標記未保留|
+|large-map-reduce|0／3|reduce 拆批重試仍逾時；每次 21 次生成嘗試|
+
+大型案例耗時為 649.494、648.360、650.167 秒，三次皆保留 snapshot 且未建立 commit。總計 3／18 通過為舊版標記規則下的結果，不能解讀為約 17% 語意正確率，也不能與新版評測總通過數直接比較。漏標 breaking change、文件案例 type 錯誤與大型逾時仍是獨立的未通過項目，因此本版保留 aichat 預設。
+
+### aichat 同組對照
+
+同日以使用者目前的 `omlx:mlx-community/gemma-4-26B-A4B-it-qat-4bit`、每次 120 秒 timeout、24,000-byte prompt budget 執行相同六案例各三次。調整前的 18 次 type 全部正確，公開 API 案例三次都標示 breaking change，純文件案例三次都使用 `docs`。未重現 AFM 的 breaking 漏標與文件 type 錯誤；這只代表本次固定案例，不能保證所有 diff。
+
+大型案例每次為 9 map 加 1 final，耗時 203.695、130.128、130.549 秒，均未逾時，但第二次 final 將使用者明確要求保留的規則編號縮成共同前綴，未達資訊保留門檻。據此補強共用 final／repair prompt，要求完整列出有證據支持的指定名稱／編號，必要時使用 body。小型案例舊版的字面標記失敗另以新版內容規則判讀，不當成 type 或 breaking 錯誤。
+
+2026-09-26～27 補強後的六案例各三次彙整驗證為 18／18 通過：type 18／18、breaking 3／3、純文件 3／3、大型資訊保留 3／3。大型三次分別耗時 138.075、211.651、126.413 秒，均為 9 map 加 1 final、沒有逾時；摘要已能放入 final 預算，因此這組 aichat 真實案例沒有觸發 reduce。這些是整輪耗時，每次模型呼叫仍受 120 秒上限限制。
+
+其中兩個運算子案例的初次內容規則把「修正 add 函式中的運算子」等正確簡短表述判為未保留事實，修正规則後以相同生成實作各重跑三次；其餘四案例沿用完整重測的結果。`.test-workspace/aichat-release-gate.json` 記錄每筆結果來源、生成實作 hash，並保留初次評分與重測 metadata；`.test-workspace/aichat-baseline.json` 保留調整前對照。所有 preview 都保持 snapshot，沒有新增測試基準以外的 commit。離線測試為 112 通過、2 個需明確啟用的真實 smoke test 略過；最後的評分規則調整另通過 6 項評測器測試。
 
 ## Commit message validator
 
@@ -257,11 +317,43 @@ uv run python -m unittest discover -s tests -v
 - `.test-workspace/uv-cache/` cache。
 - 明確命名、已確認不含敏感內容的評測 JSON 報告或 baseline。
 
+## 快速／完整模式驗收（2026-10-11）
+
+使用目前 aichat／`omlx:mlx-community/gemma-4-26B-A4B-it-qat-4bit`，固定版本共 24／24 次通過：六個固定案例快速模式各三次、既有大型案例完整模式三次、合成旅遊網站快速模式三次。必要內容、type、breaking change 與禁止虛構的門檻維持；快速模式僅取消必須經過 map 的要求。此前調整提示以保留重要預設值與數值單位，並釐清純公開 API／欄位重新命名使用 refactor。
+
+|案例／模式|通過|生成呼叫／次|各次耗時（秒）|耗時中位數（秒）|
+|---|---|---|---|---|
+|大型案例／快速|3／3|1|2.088、26.222、0.851|2.088|
+|大型案例／完整|3／3|10（9 map＋final）|61.107、129.533、65.357|65.357|
+|合成旅遊／快速|3／3|1|41.667、29.093、31.960|31.960|
+
+快速案例維持預設 2 次／120 秒，完整案例明確使用 `-f -n 64 -T 600`。上述耗時受模型快取與負載影響，不能當作固定加速倍數；呼叫數與各次結果分開記錄。完整模式預設 12 次的拒絕與執行中硬上限由離線測試另外驗證。
+
+合成網站含約 6.55 MB 未變更字型 data URI。原始分析輸入 7,372,939 bytes，整理後 824,453 bytes，實際納入證據 17,983 bytes、選樣 payload 19,817 bytes，明示省略 806,462 bytes；只改整理給 AI 的文字，來源檔案與 staging 保留。三次皆涵蓋三語切換、按鈕 UI 與手動驗證步驟，未虛構字型變更或測試通過。
+
+完整離線測試共 131 項：129 項通過，2 項需另行啟用的真實 smoke test 略過。本輪真實模型驗收由上述獨立評測完成。明確命名的本機報告為 `.test-workspace/gemma-analysis-modes.json`，含模式、預算、大小／省略統計、呼叫數、耗時與 source SHA-256；不含 diff、prompt 或完整模型輸出。
+
 ## 真實 backend smoke test
 
 真實測試會連線並可能消耗額度，只有取得明確授權時執行。
 
 ### aichat
+
+以目前 git-ac 選定的 aichat model 執行六個固定案例快速模式各三次、大型案例完整模式三次、合成旅遊網站快速模式三次（共 24 次）：
+
+```sh
+mkdir -p .test-workspace/tmp .test-workspace/uv-cache
+TMPDIR="$PWD/.test-workspace/tmp" \
+UV_CACHE_DIR="$PWD/.test-workspace/uv-cache" \
+uv run python -B tests/run_real_backend_eval.py \
+  --backend aichat --suite modes --repeats 3 --output .test-workspace/aichat-eval.json
+```
+
+`--aichat-model` 可明確覆寫 model；未指定時依環境變數、git-ac 設定、aichat 預設的優先序解析，並固定該 model 供整輪比較，不修改使用者設定。AFM／aichat 評測預設每次 120 秒，Codex／Claude 既有評測預設每次 600 秒；可用 `--model-timeout` 調整。Prompt budget 採版本預設值。模式評測的完整案例明確使用 `-f -n 64 -T 600`，快速案例保留預設 2 次／120 秒；報告按 mode 記錄預算、納入／省略統計、呼叫數及耗時，不混合比較。合成網站含約 6.55 MB 未變更字型，禁止虛構字型變更或測試通過。用 `--case breaking-change --case hallucination-guard` 可只重現指定案例；部分案例即使全部通過，也不算完整 release gate。
+
+可加 `--fail-fast` 在首個品質失敗後停止，保留未完成的失敗報告，避免繼續消耗完整模式呼叫。評測也比對開始與結束的 source SHA-256；版本途中改變時不視為通過驗收。
+
+只做單次 smoke test 時：
 
 ```sh
 GIT_AC_RUN_AICHAT_INTEGRATION=1 \

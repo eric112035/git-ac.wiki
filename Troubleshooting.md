@@ -167,15 +167,47 @@ claude
 
 git-ac 不管理官方 CLI 認證，也不會 fallback 到其他服務。
 
+## AFM 授權或模型尚未就緒
+
+```sh
+fm license --status
+git ac --backend afm config check
+```
+
+若尚未同意，請自行執行 `sudo fm license`，閱讀並同意後重跑 check。git-ac 不會代為接受條款。找不到 `fm` 時需要 macOS 27；Apple Intelligence 還必須受裝置、語言與地區支援，並已啟用及完成下載。Preflight 每項最多等待 10 秒，失敗時不會自動 staging。
+
+`config check` 通過只代表授權與可用性檢查成功，不保證生成成功或內容準確。`fm` 系統服務錯誤也可能受執行環境沙箱影響；先在一般終端確認 `fm available --model system`。git-ac 不會自行提升權限或切換服務。
+
+AFM 首版只接受 `system`；移除其他 model 覆寫後再試：
+
+```sh
+git ac config unset model afm
+git ac --backend afm --model system config check
+```
+
+若提示 token 計算失敗，確認 `fm count-tokens --quiet` 可用；此檢查每次最多 10 秒，失敗時不送出該批生成請求。若固定指令、路徑或 `--message` 已占滿 3,000-token 預算，請縮短參考資訊。這是 git-ac 的保守輸入預算，不是模型 context 上限。
+
 ## 模型呼叫逾時
 
 每一次 backend 呼叫預設 120 秒。先確認本機服務或網路狀態，再按需求提高：
 
 ```sh
-GIT_AC_MODEL_TIMEOUT=240 git ac -p
+GIT_AC_MODEL_TIMEOUT=240 git ac -T 300 -p
 ```
 
 值必須是正整數秒數。大型 diff 的每個 map、reduce、final 呼叫都各自套用 timeout；提高 timeout 會增加單次等待時間，不會提高 call cap。
+
+Repair 也受相同單次 timeout 與剩餘總期限限制。快速／完整總時間預設 120／300 秒，`-T` 可提高；到期清理程序且不再拆批或 repair，Git commit／hook 不計入。四種 backend 快速最多 2 次、完整預設 12 次，`-n` 僅提高完整模式上限。12 層 reduce 是另一個限制。
+
+aichat／AFM 的 map 或 reduce 批次逾時時，會先終止整組程序（含 wrapper 子程序），只將失敗批次拆成兩個子批次重試一次。先前成功摘要留在本次程序的記憶體；子批次再失敗即中止，不遞迴重試、不跨次保存摘要。Final／repair 逾時直接中止。即使重試成功，最後仍只建立一個 commit。
+
+若經常逾時，先縮小 aichat 每批輸入：
+
+```sh
+GIT_AC_AICHAT_PROMPT_BYTES=12000 git ac --backend aichat -p
+```
+
+預設 24,000 UTF-8 bytes，允許 8,000–48,000，包含固定 prompt 及參考資訊。進度與錯誤會顯示失敗階段／批次、輸入量、單次及累計耗時；這些資訊比增加 reduce 層數更有助於定位慢請求。
 
 對本機 aichat／oMLX，另應確認 endpoint 正常、model 已載入及 aichat 自身能回應：
 
@@ -194,11 +226,11 @@ aichat "回覆 OK"
 git ac -e
 ```
 
-優先縮小 staged 範圍，使單一 commit 保持聚焦。確認資料、成本與摘要品質後，才明確提高 cloud backend cap：
+完整模式會在生成前檢查最低呼叫數。確認估算成本後，可明確提高預算；若只需快速產生訊息，移除 `-f` 使用預設快速模式：
 
 ```sh
-GIT_AC_CODEX_MAX_CALLS=20 git ac -c -p
-GIT_AC_CLAUDE_MAX_CALLS=20 git ac --claude -p
+git ac -f -n 24 -T 600 -p
+git ac -f -e
 ```
 
 值必須是正整數。若 estimate 的最低呼叫數已超過 cap，git-ac 尚未送出任何 request 就會中止。
@@ -257,6 +289,19 @@ git ac -p -t fix -m "修正登入逾時"
 ```
 
 仍失敗時可改用該 backend 內更合適的 model，但 git-ac 不會自動切換。第二次驗證失敗、repair 呼叫失敗或 call cap 不足都不會建立 commit，staged 內容會保留。Timeout、連線失敗與空輸出不屬於格式問題，因此不會觸發 repair。
+
+## 格式正確，但 type、breaking change 或必要資訊不正確
+
+這是語意判斷問題，所有 backend 都可能發生。Validator 主要檢查格式，合法的 `fix:` 不代表變更真的屬於修正錯誤；漏掉應有的 `!` 也可能通過格式檢查，因此不一定觸發 repair。
+
+已確定 type 時，可使用 `-t` 固定分類，並用 `-m` 提供與 diff 一致的目的或遷移資訊：
+
+```sh
+git ac -p -t docs -m "只補充手動 rollback 文件，沒有變更程式行為"
+git ac -p -m "公開 API 已移除舊名稱，請標示 breaking change 並保留新舊介面名稱"
+```
+
+Final／repair prompt 會要求完整保留使用者明確指定、且證據支持的識別名稱或編號；標題容納不下時使用 body，不能只留下共同前綴或泛稱。這能改善資訊保留，但不是通用語意保證；preview 仍須確認訊息符合實際變更。
 
 ## Staged snapshot 在模型處理期間改變
 

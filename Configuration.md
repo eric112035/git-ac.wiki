@@ -22,6 +22,7 @@ version = 1
 default_backend = "aichat"
 
 [models]
+afm = "system"
 aichat = "omlx:mlx-community/gemma-4-26B-A4B-it-qat-4bit:git-ac"
 codex = "gpt-5.6-terra"
 claude = "sonnet"
@@ -37,7 +38,7 @@ claude = "sonnet"
 - `default_backend`
 - `models`
 
-目前 `version` 必須是整數 `1`。`default_backend` 只能是 `aichat`、`codex` 或 `claude`；`models` table 也只能含這三個 key。
+目前 `version` 必須是整數 `1`。`default_backend` 只能是 `afm`、`aichat`、`codex` 或 `claude`；`models` table 也只能含這四個 key。AFM model 只接受 `system`。新增 AFM 不改寫既有使用者選擇。
 
 設定檔安全規則：
 
@@ -70,6 +71,7 @@ Backend fallback：
 
 |Backend|Fallback|
 |---|---|
+|`afm`|`system`，只使用本機模型|
 |`aichat`|不傳 `-m`，沿用 aichat 自己的預設 model|
 |`codex`|`gpt-5.6-luna`|
 |`claude`|`haiku` alias|
@@ -80,7 +82,9 @@ Backend fallback：
 
 |環境變數|用途|預設／限制|
 |---|---|---|
-|`GIT_AC_BACKEND`|選擇 `aichat`、`codex` 或 `claude`|未設定時依 TOML／內建值|
+|`GIT_AC_BACKEND`|選擇 `afm`、`aichat`、`codex` 或 `claude`|未設定時依 TOML／內建值|
+|`GIT_AC_AFM_MODEL`|覆寫 AFM model|只接受 `system`|
+|`GIT_AC_AICHAT_PROMPT_BYTES`|aichat 每個完整 prompt 的容量|整數 8,000–48,000，預設 `24000`|
 |`GIT_AC_AICHAT_MODEL`|覆寫 aichat model|必須存在於 `aichat --list-models`|
 |`GIT_AC_CODEX_MODEL`|覆寫 Codex model|Model ID 最多 512 字元|
 |`GIT_AC_CLAUDE_MODEL`|覆寫 Claude model|Model ID 最多 512 字元|
@@ -91,7 +95,7 @@ Backend fallback：
 |`GIT_AC_TRACE_FILE`|寫入 JSONL 模型呼叫 trace|新檔以 `0600` 建立|
 |`GIT_AC_TRACE_CASE`|附加到 trace event 的案例名稱|預設空字串|
 
-aichat 沒有內建模型呼叫上限環境變數；大型 diff 仍受到每個 prompt 48,000 UTF-8 bytes 與最多 12 層 reduce 的結構限制。
+四種 backend 快速模式最多 2 次生成、總時間 120 秒；`-f` 完整模式預設 12 次生成、300 秒。完整模式 `-n` > 對應 backend 明確環境上限 > 預設 12；快速模式也尊重更嚴格的環境上限。`-T` 覆寫兩種模式總期限，從 preflight 前開始，Git commit／hook 不計入。不新增 TOML 欄位。AFM 完整 prompt 上限為 3,000 tokens；aichat 預設 24,000 bytes；Codex／Claude 為 48,000 bytes。完整模式最多 12 層 reduce。外部程序 timeout 為既有單次值與剩餘總時間的較小值。
 
 範例：
 
@@ -112,6 +116,7 @@ git ac config show
 git ac config check
 
 git ac config get backend
+git ac config get model afm
 git ac config get model aichat
 git ac config get model codex
 git ac config get model claude
@@ -124,6 +129,8 @@ git ac config unset backend
 ```
 
 `config show` 顯示來源與資料去向，適合人工檢查；`config get` 只輸出單一有效值，適合 shell script。
+
+`git ac --backend afm config check` 只檢查本次指定的 AFM，覆蓋環境變數及設定檔中的 backend，不改動持久設定；`--model` 也可用於 check。AFM check 只檢查授權及模型可用性，不生成回應。
 
 ## aichat 設定的責任邊界
 

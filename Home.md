@@ -1,5 +1,7 @@
 # git-ac Wiki
 
+`git ac` 預設快速模式（最多 2 次生成、120 秒）；`-f` 完整模式預設 12 次、300 秒，可用 `-n`／`-T` 明確提高預算。快速模式超量會明示選樣與省略，完整模式超過已知最低呼叫預算會在生成前中止。
+
 `git ac` 會從 Git staged snapshot 或目前 `HEAD` commit 的 diff 產生一則繁體中文 Conventional Commits 訊息，驗證結果後建立單一 commit，或只替換目前 commit 的 message。
 
 > **平台限制：** 目前僅支援並驗證 macOS 與 zsh。Linux、Windows 及其他 shell 尚不在支援範圍。
@@ -12,7 +14,7 @@
 - [安裝與更新](Installation-and-Update)：前置條件、setup script 行為、更新與驗證。
 - [CLI 參考](CLI-Reference)：所有參數、`config` 子指令、type 與 commit message 格式。
 - [設定](Configuration)：TOML schema、解析優先序、環境變數與 trace。
-- [Backend](Backends)：aichat、Codex、Claude 的資料流、預設 model 與隔離方式。
+- [Backend](Backends)：AFM、aichat、Codex、Claude 的資料流、預設 model 與隔離方式。
 - [Staging 與安全邊界](Staging-and-Safety)：snapshot、preview、estimate、送出的 prompt 格式、大型 diff、排除規則及失敗行為。
 - [疑難排解](Troubleshooting)：安裝、設定、model、逾時、呼叫上限與 commit 錯誤。
 - [架構與開發](Architecture-and-Development)：元件、流程、prompt payload 流向、map-reduce、離線測試與真實 backend 評測。

@@ -1,6 +1,6 @@
 # 快速開始
 
-本頁提供從 clone repository 到建立第一個 commit 的最短流程。詳細規則請依頁面內連結查閱。
+本頁提供從 clone repository 到建立第一個 commit 的最短流程。`git ac` 預設快速模式，最多 2 次生成、120 秒；`git ac -f -e` 可估算完整分析，`git ac -f -n 24 -T 600` 明確提高完整模式預算。快速模式超量會選取代表片段並明示省略，完整模式預設超過 12 次最低呼叫需求則在生成前中止。詳細規則請依頁面內連結查閱。
 
 > **平台限制：** 本流程目前僅支援並驗證 macOS 與 zsh。請勿將下列安裝步驟視為 Linux、Windows 或其他 shell 的支援說明。
 
@@ -26,7 +26,6 @@ git config --global user.email "you@example.com"
 ```sh
 ./scripts/setup-git-ac.sh install
 source ~/.zshrc
-./scripts/setup-git-ac.sh check
 git ac -h
 ```
 
@@ -37,6 +36,27 @@ git ac → git-ac
 ```
 
 ## 3. 選擇一種 backend
+
+安裝完成後若顯示 backend 尚未就緒，請先完成以下任一路線，再執行 `./scripts/setup-git-ac.sh check`。檢查失敗不會撤銷已完成的安裝。
+
+### 路徑 AFM：Apple 本機模型
+
+需要 macOS 27 的 `fm` 與可用的 Apple Intelligence 模型。先檢查：
+
+```sh
+fm license --status
+git ac --backend afm config check
+```
+
+若尚未同意授權，自行執行 `sudo fm license` 閱讀並同意條款，再重跑 check。模型未就緒時，依提示在系統設定啟用 Apple Intelligence 或等待模型下載。
+
+```sh
+git ac --backend afm -p
+# 確認輸出品質適合後才持久選用：
+git ac config set backend afm
+```
+
+這條路線只用本機 `system` 模型，不需要 API key 或 server。AFM 尚未通過全部預設品質門檻，內建預設仍為 aichat。
 
 ### 路徑 A：aichat
 
@@ -119,6 +139,8 @@ git ac -e
 ```
 
 `git ac -e` 只計算檔案數、文字行數、payload 大小、分塊方式與最低模型呼叫數；不呼叫模型、不 commit，也不改變真實 index。
+
+AFM estimate 不需要 `fm` 或授權，使用保守 byte 估算；實際 token 檢查、reduce、逾時拆批重試與格式 repair 都可能調整呼叫數。
 
 若沒有 staged 內容，`-e` 會以隔離 index 模擬 `git add -A`。若已有 staged 內容，則只估算該 staged snapshot。
 
