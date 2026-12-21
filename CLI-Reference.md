@@ -336,6 +336,8 @@ git ac config unset model claude
 <type>[optional scope][!]: <繁體中文描述>
 ```
 
+生成時預設省略 scope，例如 `feat: 新增首頁互動預覽`。若變更對應明確、穩定的英文模組名，可使用 `fix(api): 修正登入逾時` 這類標題。中文目錄名可直接寫在描述裡，無須翻譯成英文 scope。
+
 可包含 body 與 footer：
 
 ```text
@@ -350,15 +352,16 @@ Refs: #123
 驗證規則：
 
 - type 必須位於允許清單。
-- scope 若存在，只能使用小寫英數字開頭，後續可含小寫英數字、`.`、`_`、`/`、`-`。
+- scope 若存在，必須以 `a-z` 或 `0-9` 開頭，後續可含小寫英數字、`.`、`_`、`/`、`-`。括號不能留空。
 - description 必須是非空文字且包含 CJK 字元；設計目標為繁體中文。
-- type 與技術性 scope 可保留英文。
 - body 若存在，標題後必須有一個空白行，且一般 prose 必須包含 CJK 字元。
 - `BREAKING CHANGE:` footer 必須有包含 CJK 字元的說明。
 - 支援 `Refs:`、`Closes:`、`Fixes:`、`Relates-to:` 等 footer。
 - 拒絕空訊息、NUL、code fence、重複標題、無效格式或未允許 type。
 
-模型輸出首次不符合規則時，git-ac 會把同一份 diff／彙整證據與 validator 錯誤交給相同 backend／model，重新產生一次；不會提供首次無效輸出，也不會切換 backend。repair 結果仍須通過完整 validator，否則不建立或改寫 commit，並保留選定的 staged／`HEAD` snapshot。只有使用者明確指定 type 時，才允許在 validator 前以 deterministic 方式進行前述 type 替換。
+模型輸出首次不符合規則時，git-ac 會把同一份 diff／彙整證據與 validator 錯誤交給相同 backend／model，重新產生一次。若 scope 為空或含不允許的字元，會明確要求省略 scope 和括號，把範圍寫入描述。指定 `-t` 時也適用。git-ac 不會提供首次無效輸出，也不會切換 backend。
+
+repair 結果仍須通過完整 validator，否則不建立或改寫 commit，並保留選定的 staged／`HEAD` snapshot。只有使用者明確指定 type 時，才允許在 validator 前以 deterministic 方式進行前述 type 替換。
 
 ## Exit code 與輸出
 

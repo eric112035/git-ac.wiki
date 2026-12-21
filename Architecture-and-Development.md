@@ -182,11 +182,15 @@ Map summaries 若仍放不進 final，會再依 budget 拆分並 reduce。每層
 
 ### Final
 
+預設提示模型省略 scope，只在有明確、穩定的英文模組名時使用，避免為中文目錄另造英文名。`SCOPE_PATTERN` 同時用於提示與標題驗證。`match_commit_title()` 供一般驗證與指定 type 的替換流程共用，只有完整標題通過 `TITLE_RE` 才回傳匹配結果。模組名是否穩定由模型依證據判斷，驗證器只檢查格式。
+
 純公開 API／欄位重新命名且主要處理邏輯不變時，提示使用 refactor；新增能力使用 feat，修正證據顯示的既有錯誤才使用 fix。Breaking change 與 type 分開判斷。Final prompt 只允許輸出一則 Conventional Commits 訊息，並納入 type taxonomy、使用者指定 type 與 `--message` guidance。使用者明確要求保留、且證據支持的識別名稱或編號，須完整列出，不能只寫共同前綴或泛稱；標題容納不下時使用 body。重要設定值、預設比例／門檻及數值單位、公開 API 新舊名稱也必須保留；標題不足以容納必要資訊時使用 body。相同要求也適用 repair。輸出仍由 deterministic validator 檢查格式；validator 不會完整判斷 type、breaking change 或必要資訊是否符合 diff 語意。
 
 ### Repair
 
 Final 輸出首次未通過 validator 時，orchestration 會先重查選定的 staged tree ID 或 `HEAD` object ID；snapshot 未改變才以相同 backend／model 呼叫一次 repair。Repair prompt 使用原 final payload、validator 錯誤、type 與 `--message` guidance，不包含首次無效輸出。修復結果再次執行完整 validator，不形成循環，也不切換 backend。
+
+若標題中的 scope 為空或字元不合規，驗證器回傳固定的 `INVALID_SCOPE_ERROR`，不附帶原始 scope。此時 `prompt_for()` 將一般的 scope 選用規則換成明確的省略指示。其他格式錯誤沿用一般規則。修復後仍使用相同驗證器，不在本機刪改 scope。
 
 Backend failure、timeout、空輸出、call cap、snapshot race 與 Git commit failure 不會觸發格式 repair。Repair 自身失敗時會保留首次驗證原因，但不輸出模型原文。
 

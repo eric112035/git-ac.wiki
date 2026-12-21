@@ -277,10 +277,17 @@ chmod 600 "$HOME/Library/Application Support/git-ac/config.toml"
 
 - 模型加入前言或 code fence。
 - 標題不符合 Conventional Commits。
+- scope 留空、含中文或大寫英文字母，例如 `feat()`、`feat(首頁)`、`feat(Home)`。
 - description／body 沒有繁體中文內容。
 - 使用不允許的 type。
 - body 前缺少空白行。
 - `BREAKING CHANGE:` 沒有中文說明。
+
+若錯誤指出 scope 字元不符，git-ac 會要求模型省略 scope 與括號，把範圍寫進描述，例如 `feat: 新增首頁互動預覽`。中文檔名與中文描述都可以保留。即使指定 `-t feat`，scope 仍須通過相同的檢查。若模型持續產生不合法的 scope，可加上參考資訊預覽。
+
+```sh
+git ac -p -m '標題請省略 scope，直接使用「type: 繁體中文描述」。'
+```
 
 git-ac 會在首次格式驗證失敗時，以相同 backend／model 和原始證據自動 repair 一次；不會把首次無效輸出交回模型或切換服務。repair 後仍失敗時，先 preview，必要時指定 type 與精簡參考資訊：
 
