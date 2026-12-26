@@ -63,10 +63,10 @@ Backend preflight 失敗時不會先改變 index。`git add -A` 會遵守 Git ig
 
 ## Snapshot 一致性
 
-git-ac 使用 `git write-tree` 取得模型處理前後的 staged tree ID。兩者不同時會中止：
+git-ac 使用 `git write-tree` 取得 staged tree ID，讀取 diff 後和模型處理後都會重新比對。若 ID 已改變，git-ac 會中止並顯示下列錯誤。
 
 ```text
-模型處理期間 staged snapshot 已改變；已中止，請檢查 index 後重試。
+分析期間 staged snapshot 已改變，請檢查 index 後重試。
 ```
 
 這可防止長時間模型呼叫期間，另一個程序或使用者改動 index 後仍用舊 prompt 建立 commit。首次格式失敗時也會在 repair 前先比對一次；若 index 已變動，不會再呼叫模型。
@@ -185,13 +185,21 @@ Diff：
 - Git 標示為 binary 的 diff。
 - 分析版本 `.gitattributes` 明確標記 `linguist-generated` 為 set／true 的檔案。
 
-完整模式以 metadata 保留這些檔案的變更狀態；快速模式若 metadata 超量，未列路徑另以數量統計明示。診斷檔案列表最多逐項顯示 100 筆，其餘以數量摘要；此顯示限制與快速模式的證據選樣是不同限制。
+完整模式以 metadata 保留這些檔案的變更狀態。快速模式若 metadata 超量，未列路徑另以數量統計明示。診斷中的納入、排除清單各列前 10 筆，其餘顯示數量。清單顯示限制不會改變 prompt 選樣、staging 或提交內容。
+
+批次分類與最多 8 路的逐檔讀取都使用同一個分析來源。預覽與估算模擬 staging 時，Git 子程序共用隔離的 index 及物件目錄。只改名或改權限的二進位檔案仍保留 Git 的變更標頭。讀取失敗、逾時或取消時會停止派發工作並清理子程序。分析中止不會自動還原已完成的正式 staging。
 
 ## 大型 diff
 
 兩種模式先做相同整理：超過 1 KiB、可驗證解碼的單行 Base64 媒體 data URI 改為 MIME、解碼大小、SHA-256 描述，保留新增／刪除／未變更上下文標記。未知或解碼失敗者保留原文。只有 `.gitattributes` 的 `linguist-generated` 為 set／true 才只提供路徑與 Git 狀態，不單憑 dist／build 名稱省略。一般提交／preview 使用對應 index 的屬性；reword 使用被分析 commit 的屬性。維持 `--unified=3`；第一版不做 AST、建置來源推斷或大型 JSON 語意摘要。
 
-預設快速模式完整納入能同時放入 final／預留 repair 的文字。超量時 metadata 最多使用可用容量四分之一且不超過 4 KiB，未列路徑以數量揭露；其餘按路徑穩定排序、輪流取各檔案片段，檔內首尾交錯，每片最多 2 KiB，保留來源與座標。超長行只取 UTF-8 完整字元的首尾並明示省略，最後仍檢查完整 prompt 預算（AFM 使用實際 token）。
+預設快速模式完整納入能同時放入 final／預留 repair 的文字。超量時才選樣，最後仍檢查完整 prompt 預算（AFM 使用實際 token）。
+
+1. 檔案狀態摘要最多使用可用容量四分之一且不超過 4 KiB。「未列路徑」只計算摘要中放不下的路徑，這些檔案仍有機會提供文字片段。
+2. 檔案狀態摘要和文字片段分開輪選。兩者均按 Git 狀態與副檔名分組，組內按路徑排序。文字片段先讓各檔案各取一片，再依剩餘容量輪流補取，同一檔案從首尾交錯選取。
+3. 只從 `@@` 變更區塊中選取非空白的 `+`／`-` 行，略過檔頭與未變更的上下文。每片含來源、狀態、整理後的文字行號與區塊位置，最多 1 KiB。超長行只取完整 UTF-8 字元的首尾並標示省略。沒有符合條件的增刪行，或來源標籤過長時，檔案仍可列在狀態摘要中。
+
+「代表片段涵蓋」統計實際提供增刪內容的檔案數、非空白增刪行數與片段數。只取首尾的單行計為一行。選樣時，納入證據大小不含額外加上的來源標籤、狀態摘要與省略標記。這些統計不影響 staging 或提交範圍。
 
 快速模式最多一次 final 與必要時一次 repair，不做 map-reduce；prompt 明示選樣範圍並禁止推論未提供的行為、測試結果或相容性。選樣不保證涵蓋所有 breaking change。原始／整理後／納入大小、各檔案原因及省略量寫入診斷；preview stdout 只含訊息。Trace 僅統計，不保存 diff、prompt 或資產本文。
 

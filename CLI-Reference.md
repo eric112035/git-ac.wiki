@@ -216,6 +216,7 @@ Estimate 模式：
 - 不 commit。
 - 不改變真實 index。
 - 顯示模式、原始／整理後／實際納入大小、各檔案處理原因、選樣與省略量、呼叫／總時間預算、完整模式 map 批次與最低呼叫數。
+- 快速模式超量選樣時，另列代表片段涵蓋的檔案數、非空白增刪行數與片段數。未列路徑數只針對檔案狀態摘要。AFM 估算時須待正式 token 計數才能確認選樣結果。
 
 ```sh
 git ac -e
@@ -366,8 +367,13 @@ repair 結果仍須通過完整 validator，否則不建立或改寫 commit，�
 ## Exit code 與輸出
 
 - 成功回傳 `0`。
-- 預期錯誤回傳 `1`，stderr 以 `git ac:` 開頭。
+- 預期錯誤回傳 `1`，stderr 的錯誤行以 `git ac:` 開頭，前面可能已有進度訊息。
+- 使用 Ctrl+C 取消分析時回傳 `130`，並清理正在執行的分析子程序。
 - argparse 的語法錯誤依其標準行為回傳非零值。
 - 非 `config` 錯誤會附上可重試指令；model 與 `--message` 會以 placeholder 隱藏，互動選擇的 type 也不回顯，直接指定的 type 則會保留。
 
-正式 commit 或 reword 成功時輸出 `git commit` 的摘要；preview 將 commit message 輸出到 stdout，進度、分析來源、資料去向、repair 狀態與實際模型呼叫次數寫到 stderr。
+正式 commit 或 reword 成功後，stdout 顯示 Git 摘要的前 12 行。超過上限時會顯示省略行數，可執行 `git show --summary --oneline HEAD` 查看檔案異動摘要。預覽的 stdout 只有 commit message。估算的 stdout 保留分析報告。
+
+各模式的即時進度都寫到 stderr。依實際流程顯示 backend 檢查、staging、檔案分類、讀取與整理、預算規劃及生成。讀取階段顯示完成數與總數，約每秒更新一次。完成後顯示等待 diff 和整理文字的耗時，最後彙整各階段及總分析時間。納入與排除清單各列前 10 筆，超出時顯示省略數，排除清單另列各原因總數。
+
+達到總期限時會指出當時的階段、已知進度、耗時及模型呼叫次數。重試建議保留原選項，將 `-T` 提高至原期限的兩倍或 300 秒，取較大者。此建議不會自動執行。

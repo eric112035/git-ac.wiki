@@ -62,7 +62,7 @@ fm respond --model system --no-stream --greedy
 
 完整 UTF-8 prompt 經 stdin 傳入，不保存 transcript、不沿用 session、不啟用工具。`--model`、`GIT_AC_AFM_MODEL` 與 `[models].afm` 都只接受 `system`；省略時亦使用 `system`。資料不離開本機。
 
-完整 prompt 以 `fm count-tokens --quiet` 確認不超過 3,000 tokens（計數每次限 10 秒），包括固定指令、使用者參考資訊及資料；這是保守輸入預算，不是 Apple 模型 context 上限。超出時，快速模式依來源選樣，完整模式依來源分塊，再重新計數；不可容納的標頭／參考資訊會明確中止。Final 預留 repair 錯誤說明的容量。
+完整 prompt 以 `fm count-tokens --quiet` 確認不超過 3,000 tokens（計數每次限 10 秒），包括固定指令、使用者參考資訊及資料。這是保守輸入預算。規劃大型輸入時，同一份 prompt 分段寫入同一個計數程序的 stdin，保留跨段的 token 邊界。超出時，快速模式依來源選樣，完整模式依來源分塊，再重新計數。不可容納的標頭／參考資訊會明確中止。Final 預留 repair 錯誤說明的容量。估算模式不啟動 `fm`。
 
 AFM 目前供明確選用；內建預設維持 aichat，直到固定 ground-truth 三輪品質驗收全部通過。系統更新可能更換模型，因此 `system` 並非固定權重版本。
 

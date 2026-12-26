@@ -94,7 +94,8 @@ CLI
      ├─ start AI deadline + locate Git repository
      ├─ choose existing staged、simulated/real git add -A，或 HEAD diff source
      ├─ backend preflight（estimate 略過，正式 auto staging 前執行）
-     ├─ enumerate changes + attributes/assets preparation
+     ├─ enumerate raw changes + attributes + binary classification
+     ├─ read patches (up to 8 workers) + prepare evidence in original order
      ├─ estimate，或 fast/full plan + budget preflight
      ├─ snapshot before
      ├─ fast final（完整／代表片段），或 full map → recursive reduce → final
@@ -121,9 +122,15 @@ Snapshot 以 `git write-tree` 的 tree ID 表示；模型前後必須一致。
 
 ## Diff unit 與排除規則
 
-一般模式的檔案列表以 `git diff --cached --name-status -z --find-renames` 取得；reword 模式改用 `git diff --name-status -z --find-renames <base-tree> <head-commit>`。兩者都使用 NUL delimiter 以安全處理空白、換行或其他特殊路徑。
+一般模式使用 `git diff --cached --raw --no-abbrev -z --find-renames` 取得狀態、路徑和完整物件 ID，並用 `git diff --cached --numstat -z --find-renames` 批次辨識二進位變更。Reword 將兩個指令的 `--cached` 換成固定的第一個 parent 和 HEAD，root 使用空 tree。所有讀取都沿用相同來源和隔離環境。
 
-未排除內容使用相同 diff source 加上 `--no-color --no-ext-diff --find-renames --unified=3` 取得。下列項目只留下 metadata：
+`binary_changes` 依 NUL 分隔路徑。每筆 numstat 只切前兩個 tab，遇到空路徑就讀取後續兩個欄位作為 rename 或 copy 的新舊路徑。以完整路徑組核對 raw 清單，遇到缺漏、重複或不一致就中止。兩欄都是 `-` 的一般二進位異動可直接建立 metadata。若是物件 ID 相同的改名、權限變更，或需計算原始 diff 長度的二進位建置產物，`binary_headers` 會分批取回 Git 標頭並核對 raw 記錄，保留原來的證據及大小統計。
+
+`build_diff_units` 使用 `ThreadPoolExecutor` 平行讀取其餘 patch。已送出但尚未處理完的工作最多 8 個，涵蓋執行中和已完成待取用的結果。主執行緒取得結果後整理文字，按原始位置存入 `DiffUnit`，最後依 Git 清單順序組回。這個數量限制不保證固定的記憶體用量，大型文字仍會完整整理和規劃。模型呼叫次數和選樣規則不受平行讀取影響。
+
+每個逐檔 Git 程序都有獨立 process group。所有工作共用總期限，遇到例外或 Ctrl+C 就停止派發並通知其他工作取消。各工作執行緒在等待期間每 0.2 秒檢查取消狀態，負責終止和回收自己啟動的程序。主執行緒等收尾完成後才離開隔離 index 或還原期限設定。
+
+逐檔讀取使用 `git --literal-pathspecs diff` 配合 `--no-color --no-ext-diff --find-renames --unified=3`，避免檔名中的萬用字元或冒號被解讀成 pathspec。下列項目只留下 metadata：
 
 - deleted file。
 - lockfile。
@@ -154,13 +161,19 @@ Diff 中的 additions／deletions 只計算 hunk 內的內容行。
 
 ### Direct final
 
-完整 payload 能同時放入 final 與預留 validator 錯誤的 repair prompt 時，只呼叫一次 final。若超量，快速模式經 `build_fast_plan` 選樣，完整模式才進入 map-reduce；兩者均預留 repair 容量。
+完整 payload 能同時放入 final 與預留 validator 錯誤的 repair prompt 時，直接呼叫 final。若超量，快速模式經 `build_fast_plan` 選樣，完整模式才進入 map-reduce。兩者均預留 repair 容量。
+
+`DiffUnit.prepared_bytes` 快取整理後的 UTF-8 大小。文字未減量時沿用已知大小，需要計算的大型字串分段編碼。`prepared_size` 加總各檔案大小及檔案間的兩個換行字元。`fitting_payload` 對 byte 預算先扣掉兩種 prompt 中較大的固定開銷，能容納才串接全文。完整模式分批時由 `map_groups` 保留全部證據，不再額外保留整份串接字串。各檔案的 diff 仍需讀入並整理，峰值記憶體會隨文字大小和並行工作量改變。
+
+AFM 的正式計數以完整 prompt 為單位。當整理後 bytes 超過 token 預算數值的三倍，`complete_prompt_parts` 依序提供模板、各檔案文字、分隔符與結尾，`AfmBackend.count_parts` 將這些內容分段寫入同一個 `fm count-tokens --quiet` 程序。這個門檻只決定輸入方式。是否超量仍由實際計數與 repair 預留量判定。
 
 ### 快速模式與預算
 
-`build_fast_plan` 先測完整 final／repair 容量；超量時限制 metadata 至可用容量四分之一且最多 4 KiB，依路徑穩定排序輪流取片段，檔內首尾交錯，每片最多 2 KiB，重複來源與文字行／hunk 座標。超長行只取 UTF-8 安全首尾並標示省略。最後以完整 prompt（AFM 為實際 token）再檢查；不符合時縮小容量重新公平選取。Prompt 限定只陳述可見證據，不保證涵蓋所有 breaking change。
+`build_fast_plan` 在完整內容超量時，將檔案狀態摘要限制在可用容量四分之一且最多 4 KiB。`grouped_indices` 分別對狀態摘要與可分析文字排定順序，以 Git 狀態首字母與不分大小寫的副檔名分組，重新命名採用目的路徑的副檔名。組內依路徑排序，組間輪流取檔。每個檔案先嘗試一個片段，還有容量才進入下一輪。
 
-`analysis_metrics` 與 stderr／estimate 揭露模式、原始／整理後／納入／省略 bytes、資產減量、未列路徑、呼叫與時間預算；trace 僅記錄統計，不存正文。
+`change_spans` 使用位置索引找出 hunk 中連續的非空白增刪行，略過檔頭與未變更的上下文。`sample_fragments` 先提供首段，輪到該檔案第二次時才索引剩餘片段，從尾端和前端交錯選取。每片含來源、狀態、整理後的文字行號與 hunk 座標最多 1 KiB。超長行取 UTF-8 完整字元的首尾並標示省略。最後檢查完整 final／repair 預算，不符合時縮小容量重新選取。Prompt 限定只陳述可見證據，無法保證涵蓋所有 breaking change。
+
+`analysis_metrics` 與 stderr／estimate 揭露模式、原始／整理後／納入／省略 bytes、資產減量、未列路徑、呼叫與時間預算。選樣時 `sampled_files`、`sampled_lines`、`sampled_fragments` 分別統計有增刪內容的檔案、非空白增刪行與片段。僅擷取首尾的單行計一次，`included_bytes` 不計選樣標籤和省略標記。未選樣時三個選樣欄位均為 0。Trace 只記錄統計，不存正文。
 
 `CallBudgetBackend` 計入所有生成嘗試，每輪檢查已知剩餘工作，每次呼叫前硬檢查；完整模式最低 map＋final 超標則零次生成中止。快速最多 2 次，完整預設 12，`-n` > 明確 backend 環境上限 > 預設；快速尊重更嚴格環境上限。`analysis_time_limit` 從 preflight 前開始，以 monotonic deadline 限制 Git／preflight／token／模型程序，逾時清理 process group，使用獨立 `AnalysisTimeoutError` 避免進入拆批重試。Git commit／hook 在期限外。
 
@@ -218,7 +231,7 @@ Backend failure、timeout、空輸出、call cap、snapshot race 與 Git commit 
 
 ## Call budget 與 trace
 
-`CallBudgetBackend` 包裝 adapter，在每次 map、reduce、final 或 repair 呼叫前檢查硬上限並記錄已用次數。Codex／Claude 預設 12，aichat／AFM 為無上限；格式 repair 無論 backend 均最多一次。每次嘗試顯示輸入 bytes、單次與累計耗時。
+`CallBudgetBackend` 包裝 adapter，在每次 map、reduce、final 或 repair 呼叫前檢查硬上限並記錄已用次數。所有 backend 快速模式最多生成 2 次，完整模式預設上限 12 次。格式 repair 最多一次。每次嘗試顯示輸入 bytes、單次與累計耗時。
 
 `run_model_process` 以新 session／process group 啟動四個 backend 的生成請求。Timeout 或取消時先對整組送 SIGTERM，最多等 0.5 秒，再送 SIGKILL 並收回程序／管線。`ModelTimeoutError` 與格式錯誤分開；只有 aichat／AFM 的 `invoke_summary` 會捕捉它，將原批次切成兩個較小、保留來源的子批次，驗證容量後各執行一次。子批次不再重試，完成摘要留在記憶體。Final／repair 不經此重試流程。
 
@@ -312,6 +325,7 @@ uv run python -m unittest discover -s tests -v
 - Backend 隔離 flags 與無 fallback。
 - Preview、estimate、正式單一 commit。
 - Diff 排除、Unicode 分塊與 recursive reduce。
+- 批次分類、二進位改名與權限、特殊路徑、8 路平行上限、完成順序、同時逾時與取消清理。
 - Call cap、timeout 相關輸入與 trace redaction。
 - Commit message 格式與 guidance。
 
@@ -321,9 +335,34 @@ uv run python -m unittest discover -s tests -v
 - `.test-workspace/uv-cache/` cache。
 - 明確命名、已確認不含敏感內容的評測 JSON 報告或 baseline。
 
+### 離線 diff 效能比較
+
+在 git-ac 專案根目錄執行以下指令。預設產生 256 個二進位檔與 32 個文字檔，使用隔離倉庫比較逐檔循序讀取和批次分類加平行讀取，並核對所有 `DiffUnit` 與快速模式計畫。超量選樣時，另檢查是否取得實際增刪內容並列出檔案、增刪行和片段數。
+
+```sh
+mkdir -p .test-workspace/tmp .test-workspace/uv-cache
+TMPDIR="$PWD/.test-workspace/tmp" \
+UV_CACHE_DIR="$PWD/.test-workspace/uv-cache" \
+uv run python tests/benchmark_diff.py
+```
+
+可加上 `--binary 9346 --text 179` 模擬大量圖片的檔案數。循序組需啟動數千個 Git 程序，可能耗時數分鐘。計時涵蓋 staged snapshot、列舉、讀取、整理、規劃與統計，不含建立測試資料、模型呼叫或提交。兩組的前處理期限各為 600 秒。合成檔案大小、快取和主機負載都會影響結果，請以同機對照為準。
+
+## 快速選樣品質驗收
+
+2026-12-26 使用 aichat／`omlx:mlx-community/Qwen4-35B-A3B-oQ4e-mtp:git-ac`，以 `--backend aichat --suite modes --repeats 3` 驗收同一份程式。六個固定案例各跑三次快速模式，另跑三次大型案例完整模式和三次合成旅遊網站快速模式。共 24／24 次通過，包含必要事實、type、繁體中文、breaking change、禁止虛構、預覽後 snapshot 不變等檢查。21 次快速模式各生成一次，三次完整模式各生成 10 次，共 51 次生成。
+
+|合成案例／模式|通過|選樣檔案／非空白增刪行／片段|每次生成|耗時中位數（秒）|
+|---|---|---|---|---|
+|大型案例／快速|3／3|1／42／42|1 final|0.831|
+|大型案例／完整|3／3|全文分批|9 map＋1 final|26.349|
+|合成旅遊／快速|3／3|5／177／45|1 final|1.598|
+
+快速模式使用預設預算，完整模式使用 `-f -n 64 -T 600`。大型案例兩種模式的必要事實涵蓋率均為 100%。離線測試另核對快速選樣的模型輸入，確認含大型案例的全部必要標記，以及合成旅遊網站的三語切換、按鈕和手動驗證資訊。耗時受模型快取和負載影響，合成結果不能保證其他變更的訊息品質。
+
 ## 快速／完整模式驗收（2026-10-11）
 
-使用目前 aichat／`omlx:mlx-community/gemma-4-26B-A4B-it-qat-4bit`，固定版本共 24／24 次通過：六個固定案例快速模式各三次、既有大型案例完整模式三次、合成旅遊網站快速模式三次。必要內容、type、breaking change 與禁止虛構的門檻維持；快速模式僅取消必須經過 map 的要求。此前調整提示以保留重要預設值與數值單位，並釐清純公開 API／欄位重新命名使用 refactor。
+當時使用 aichat／`omlx:mlx-community/gemma-4-26B-A4B-it-qat-4bit`，固定版本共 24／24 次通過。六個固定案例快速模式各三次、既有大型案例完整模式三次、合成旅遊網站快速模式三次。必要內容、type、breaking change 與禁止虛構的門檻維持，快速模式僅取消必須經過 map 的要求。此前調整提示以保留重要預設值與數值單位，並釐清純公開 API／欄位重新命名使用 refactor。
 
 |案例／模式|通過|生成呼叫／次|各次耗時（秒）|耗時中位數（秒）|
 |---|---|---|---|---|
